@@ -2,6 +2,7 @@
 #include "BitInjection.h"
 #include "secure-join/GMW/Gmw.h"
 #include "secure-join/Perm/AltModComposedPerm.h"
+#include <optional>
 
 namespace secJoin
 {
@@ -12,7 +13,8 @@ namespace secJoin
     class StableSecretExtract
     {
     public:
-        void init(u64 rows, u64 active, u64 payloadBits, CorGenerator& cor, bool suppliedRanks = false);
+        void init(u64 rows, u64 active, u64 payloadBits, CorGenerator& cor, bool suppliedRanks = false,
+            std::optional<bool> pipelineShuffleCorrections = std::nullopt);
         void preprocess();
         macoro::task<> prepare(coproto::Socket& sock, PRNG& prng);
         macoro::task<> apply(const BinMatrix& activeFlags, const oc::Matrix<u32>& payload,

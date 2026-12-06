@@ -3,11 +3,23 @@
 #include "AltModPrfProto.h"
 #include "secure-join/AggTree/PerfectShuffle.h"
 #include "mod3.h"
+#include <algorithm>
 #include <ranges>
 #include "macoro/async_scope.h"
 
 namespace secJoin
 {
+
+	// Only the binary factor participates in key multiplication and its OTs.
+	static std::optional<AltModPrf::BinaryKey> binaryPart(const std::optional<AltModPrf::KeyType>& key)
+	{
+		if (key)
+		{
+			AltModPrf::validateOffset(key->offset);
+			return key->binary;
+		}
+		return {};
+	}
 
 	// initialize the protocol to perform inputSize prf evals.
 	// correlations will be obtained from ole.
@@ -23,6 +35,8 @@ namespace secJoin
 		span<const block> keyRecvOts,
 		span<const std::array<block, 2>> keySendOts)
 	{
+		if (!ole.initialized())
+			throw RTE_LOC;
 		mInputSize = inputSize;
 		mKeyMode = keyMode;
 		mInputMode = inputMode;
@@ -30,13 +44,15 @@ namespace secJoin
 		if (key.has_value() ^ (AltModPrf::KeySize == keyRecvOts.size()))
 			throw RTE_LOC;
 
-		mKeyMultRecver.init(ole, key, keyRecvOts);
+		auto binary = binaryPart(key);
+		mOffset = key ? key->offset : AltModPrf::sampleOffset(ole.mGenState->mPrng);
+		mKeyMultRecver.init(ole, binary, keyRecvOts);
 		auto n128 = oc::roundUpTo(mInputSize, 128);
 
 		if (mKeyMode == AltModPrfKeyMode::Shared &&
 			mInputMode == AltModPrfInputMode::Shared)
 		{
-			mKeyMultSender.init(ole, key, keySendOts);
+			mKeyMultSender.init(ole, binary, keySendOts);
 			mConvToF3.init(n128 * AltModPrf::KeySize, ole);
 		}
 
@@ -57,6 +73,7 @@ namespace secJoin
 	{
 		mMod2F4Req.clear();
 		mMod2OleReq.clear();
+		mOffset = {};
 		mKeyMultRecver.clear();
 		mKeyMultSender.clear();
 		mInputSize = 0;
@@ -80,12 +97,14 @@ namespace secJoin
 		span<const block> ots,
 		span<const std::array<block, 2>> sendOts)
 	{
-		mKeyMultRecver.setKeyOts(k, ots);
+		AltModPrf::validateOffset(k.offset);
+		mOffset = k.offset;
+		mKeyMultRecver.setKeyOts(k.binary, ots);
 
 		if (mKeyMode == AltModPrfKeyMode::Shared &&
 			mInputMode == AltModPrfInputMode::Shared)
 		{
-			mKeyMultSender.setKeyOts(k, sendOts);
+			mKeyMultSender.setKeyOts(k.binary, sendOts);
 		}
 		else
 		{
@@ -98,11 +117,30 @@ namespace secJoin
 		span<const block> x,
 		span<block> y,
 		coproto::Socket& sock,
-		PRNG& prng)
+		PRNG&)
 	{
 		if (x.size() != mInputSize * bool(mInputMode == AltModPrfInputMode::Shared))
-			throw std::runtime_error("input length does not match. " LOCATION);
+			throw std::invalid_argument("Invalid PRF input length");
+		return evaluateImpl(x, {}, y, sock);
+	}
 
+	coproto::task<> AltModWPrfSender::evaluateExpanded(
+		oc::MatrixView<const block> expanded, span<block> y, coproto::Socket& sock)
+	{
+		if (mInputMode == AltModPrfInputMode::ReceiverOnly)
+		{
+			if (expanded.rows() || expanded.cols())
+				throw std::invalid_argument("Sender has no input in receiver-only mode");
+			return evaluateImpl({}, {}, y, sock);
+		}
+		if (expanded.rows() != AltModPrf::KeySize || expanded.cols() != oc::divCeil(y.size(), 128))
+			throw std::invalid_argument("Invalid bit-sliced PRF input dimensions");
+		return evaluateImpl({}, expanded, y, sock);
+	}
+
+	coproto::task<> AltModWPrfSender::evaluateImpl(
+		span<const block> x, oc::MatrixView<const block> e, span<block> y, coproto::Socket& sock)
+	{
 		if (y.size() != mInputSize)
 			throw std::runtime_error("output length does not match. " LOCATION);
 
@@ -117,6 +155,7 @@ namespace secJoin
 				throw std::runtime_error("do not have enough preprocessing. Call request(...) first. " LOCATION);
 		}
 
+		preprocess();
 		setTimePoint("DarkMatter.sender.begin");
 
 		mKeyMultRecver.mDebug = mDebug;
@@ -134,19 +173,27 @@ namespace secJoin
 		else
 		{
 			// plaintext key and shared input is not implemented.
-			if (mKeyMode != AltModPrfKeyMode::Shared &&
+			if (mKeyMode != AltModPrfKeyMode::Shared ||
 				mInputMode != AltModPrfInputMode::Shared)
 				throw std::runtime_error("unsupported mode combination. " LOCATION);
 
+			if (mKeyMultRecver.mRecvKeyReq.size())
+			{
+				co_await mKeyMultRecver.receiveKey();
+				mKeyMultSender.mOptionalKeyShare = mKeyMultRecver.mKey;
+			}
 			if (mKeyMultSender.mOptionalKeyShare.has_value() == false)
 				throw RTE_LOC;
 			if (mKeyMultRecver.mKey != *mKeyMultSender.mOptionalKeyShare)
 				throw RTE_LOC;
 
-			// we need x in a transformed format so that we can do SIMD operations.
-			// we compute e = G * x.
-			oc::Matrix<block> e(AltModPrf::KeySize, oc::divCeil(x.size(), 128));
-			AltModPrf::expandInput(x, e);
+			oc::Matrix<block> storage;
+			if (!e.rows())
+			{
+				storage.resize(AltModPrf::KeySize, oc::divCeil(mInputSize, 128), oc::AllocType::Uninitialized);
+				AltModPrf::expandInput(x, storage);
+				e = storage;
+			}
 			if (mDebug)
 				mDebugInput = std::vector<block>(x.begin(), x.end());
 
@@ -161,7 +208,7 @@ namespace secJoin
 
 			// concurrently, multiply these shares by the the individual key shares.
 			co_await macoro::when_all_ready(
-				mKeyMultRecver.mult(x.size(), ek0, ek1, sock),
+				mKeyMultRecver.mult(mInputSize, ek0, ek1, sock),
 				mKeyMultSender.mult(eLsb, eMsb, ekaLsb, ekaMsb, sb)
 			);
 
@@ -176,11 +223,11 @@ namespace secJoin
 			mDebugEk1 = ek1;
 		}
 
-		// Compute u = (A * ek) mod 3
+		// Add our ternary key share before switching to binary.
 		auto buffer = oc::AlignedUnVector<u8>{};
 		auto u0 = oc::Matrix<block>{ AltModPrf::MidSize, oc::divCeil(y.size(), 128), oc::AllocType::Uninitialized };
 		auto u1 = oc::Matrix<block>{ AltModPrf::MidSize, oc::divCeil(y.size(), 128), oc::AllocType::Uninitialized };
-		AltModPrf::mACode.encode(ek1, ek0, u1, u0);
+		AltModPrf::mACode.encode(ek1, ek0, u1, u0, mOffset);
 		ek0 = {};
 		ek1 = {};
 
@@ -212,7 +259,11 @@ namespace secJoin
 		std::optional<AltModPrf::KeyType> keyShare,
 		span<const block> recvOts)
 	{
-		mKeyMultSender.setKeyOts(keyShare, ots);
+		auto binary = binaryPart(keyShare);
+		if (keyShare.has_value() != (mKeyMode == AltModPrfKeyMode::Shared))
+			throw std::invalid_argument("Unexpected receiver key share mode");
+		mOffset = keyShare ? keyShare->offset : AltModPrf::Offset{};
+		mKeyMultSender.setKeyOts(binary, ots);
 
 		if (mKeyMode == AltModPrfKeyMode::Shared &&
 			mInputMode == AltModPrfInputMode::Shared)
@@ -220,7 +271,7 @@ namespace secJoin
 			if (!keyShare.has_value())
 				throw RTE_LOC;
 
-			mKeyMultRecver.setKeyOts(*keyShare, recvOts);
+			mKeyMultRecver.setKeyOts(*binary, recvOts);
 		}
 		else
 		{
@@ -235,6 +286,7 @@ namespace secJoin
 	{
 		mMod2F4Req.clear();
 		mMod2OleReq.clear();
+		mOffset = {};
 		mKeyMultRecver.clear();
 		mKeyMultSender.clear();
 		mInputSize = 0;
@@ -256,7 +308,7 @@ namespace secJoin
 	{
 		if (keyOts.size() != AltModPrf::KeySize && keyOts.size() != 0)
 			throw RTE_LOC;
-		if (!size)
+		if (!ole.initialized() || !size)
 			throw RTE_LOC;
 		if (mInputSize)
 			throw RTE_LOC;
@@ -264,14 +316,23 @@ namespace secJoin
 		mInputSize = size;
 		mKeyMode = keyMode;
 		mInputMode = inputMode;
+		mPipelineF4Corrections = ole.mGenState->mPipelineF4Corrections;
 		auto n128 = oc::roundUpTo(mInputSize, 128);
 
-		mKeyMultSender.init(ole, keyShare, keyOts);
+		auto binary = binaryPart(keyShare);
+		if (keyMode == AltModPrfKeyMode::SenderOnly && keyShare)
+			throw std::invalid_argument("Unexpected receiver key share");
+		mOffset = keyShare ? keyShare->offset : AltModPrf::Offset{};
+		if (keyMode == AltModPrfKeyMode::Shared && !keyShare)
+			mOffset = AltModPrf::sampleOffset(ole.mGenState->mPrng);
+		mKeyMultSender.init(ole, binary, keyOts);
+		if (!keyShare && keyMode == AltModPrfKeyMode::Shared && inputMode == AltModPrfInputMode::ReceiverOnly)
+			mKeyMultSender.mOptionalKeyShare = ole.mGenState->mPrng.get<AltModPrf::BinaryKey>();
 
 		if (mKeyMode == AltModPrfKeyMode::Shared &&
 			mInputMode == AltModPrfInputMode::Shared)
 		{
-			mKeyMultRecver.init(ole, keyShare, keyRecvOts);
+			mKeyMultRecver.init(ole, binary, keyRecvOts);
 			mConvToF3.init(n128 * AltModPrf::KeySize, ole);
 		}
 
@@ -296,7 +357,7 @@ namespace secJoin
 			mMod2OleReq.start();
 
 		mKeyMultRecver.preprocess();
-		mKeyMultRecver.preprocess();
+		mKeyMultSender.preprocess();
 	}
 
 
@@ -304,14 +365,27 @@ namespace secJoin
 		span<const block> x,
 		span<block> y,
 		coproto::Socket& sock,
-		PRNG& prng)
+		PRNG&)
+	{
+		if (x.size() != mInputSize)
+			throw std::invalid_argument("Invalid PRF input length");
+		return evaluateImpl(x, {}, y, sock);
+	}
+
+	coproto::task<> AltModWPrfReceiver::evaluateExpanded(
+		oc::MatrixView<const block> expanded, span<block> y, coproto::Socket& sock)
+	{
+		if (expanded.rows() != AltModPrf::KeySize || expanded.cols() != oc::divCeil(y.size(), 128))
+			throw std::invalid_argument("Invalid bit-sliced PRF input dimensions");
+		return evaluateImpl({}, expanded, y, sock);
+	}
+
+	coproto::task<> AltModWPrfReceiver::evaluateImpl(
+		span<const block> x, oc::MatrixView<const block> e, span<block> y, coproto::Socket& sock)
 	{
 
 		if (mInputSize == 0)
 			throw std::runtime_error("input lengths 0. " LOCATION);
-
-		if (x.size() != mInputSize)
-			throw std::runtime_error("input lengths do not match. " LOCATION);
 
 		if (y.size() != mInputSize)
 			throw std::runtime_error("output lengths do not match. " LOCATION);
@@ -327,14 +401,18 @@ namespace secJoin
 				throw std::runtime_error("do not have enough preprocessing. Call request(...) first. " LOCATION);
 		}
 
+		preprocess();
 		setTimePoint("DarkMatter.recver.begin");
 		if (mDebug)
 			mDebugInput = std::vector<block>(x.begin(), x.end());
 
-		// we need x in a transformed format so that we can do SIMD operations.
-		// compute e = G * x
-		oc::Matrix<block> e(AltModPrf::KeySize, oc::divCeil(x.size(), 128), oc::AllocType::Uninitialized);
-		AltModPrf::expandInput(x, e);
+		oc::Matrix<block> storage;
+		if (!e.rows())
+		{
+			storage.resize(AltModPrf::KeySize, oc::divCeil(mInputSize, 128), oc::AllocType::Uninitialized);
+			AltModPrf::expandInput(x, storage);
+			e = storage;
+		}
 
 		mKeyMultRecver.mDebug = mDebug;
 		mKeyMultSender.mDebug = mDebug;
@@ -350,10 +428,15 @@ namespace secJoin
 		else
 		{
 			// SenderOnly key and shared input is not implemented.
-			if (mKeyMode != AltModPrfKeyMode::Shared &&
+			if (mKeyMode != AltModPrfKeyMode::Shared ||
 				mInputMode != AltModPrfInputMode::Shared)
 				throw std::runtime_error("unsupported mode combination. SenderOnly key and secret shared input is not implemented. " LOCATION);
 
+			if (mKeyMultRecver.mRecvKeyReq.size())
+			{
+				co_await mKeyMultRecver.receiveKey();
+				mKeyMultSender.mOptionalKeyShare = mKeyMultRecver.mKey;
+			}
 			if (mKeyMultSender.mOptionalKeyShare.has_value() == false)
 				throw RTE_LOC;
 
@@ -372,7 +455,7 @@ namespace secJoin
 			// multiply the F3 sharing of e by the key shares
 			co_await macoro::when_all_ready(
 				mKeyMultSender.mult(eLsb, eMsb, ek0a, ek1a, sock),
-				mKeyMultRecver.mult(x.size(), ek0, ek1, sb)
+				mKeyMultRecver.mult(mInputSize, ek0, ek1, sb)
 			);
 
 			ek1.resize(ek1a.rows(), ek1a.cols());
@@ -392,10 +475,13 @@ namespace secJoin
 		}
 
 
-		// Compute u = A * ek
-		oc::Matrix<block>u0(AltModPrf::MidSize, oc::divCeil(x.size(), 128), oc::AllocType::Uninitialized);
-		oc::Matrix<block>u1(AltModPrf::MidSize, oc::divCeil(x.size(), 128), oc::AllocType::Uninitialized);
-		AltModPrf::mACode.encode(ek1, ek0, u1, u0);
+		// Add the receiver offset only in shared-key mode.
+		oc::Matrix<block>u0(AltModPrf::MidSize, oc::divCeil(mInputSize, 128), oc::AllocType::Uninitialized);
+		oc::Matrix<block>u1(AltModPrf::MidSize, oc::divCeil(mInputSize, 128), oc::AllocType::Uninitialized);
+		if (mKeyMode == AltModPrfKeyMode::Shared)
+			AltModPrf::mACode.encode(ek1, ek0, u1, u0, mOffset);
+		else
+			AltModPrf::mACode.encode(ek1, ek0, u1, u0);
 		ek0 = {};
 		ek1 = {};
 
@@ -1031,127 +1117,74 @@ namespace secJoin
 			std::terminate();
 		}
 
-		auto ots = std::vector<F4BitOtRecv>{};
-		ots.reserve(mMod2F4Req.batchCount());
+		if (u0.rows() != u1.rows() || u0.cols() != u1.cols() ||
+			out.rows() != u0.rows() || out.cols() != u0.cols())
+			throw RTE_LOC;
 
-		// the format of u is that it should have AltModWPrf::MidSize rows.
-		auto rows = u0.rows();
-
-		// cols should be the number of inputs.
-		auto cols = u0.cols();
-		auto remaining = rows * cols;
-
-		// we are performing mod 2. u0 is the lsb, u1 is the msb. these are packed into 128 bit blocks. 
-		// we then have a matrix of these with `rows` rows and `cols` columns. We mod requires
-		// 2 OLEs. So in total we need rows * cols * 128 * 2 OLEs.
-		assert(mMod2F4Req.size() == rows * cols * 128);
-
-		auto u0Iter = u0.data();
-		auto u1Iter = u1.data();
-		auto derand = (block*)nullptr;
-		auto derandEnd = (block*)nullptr;
-		auto lsbIter = (block*)nullptr;
-		auto msbIter = (block*)nullptr;
-		auto buff = oc::AlignedUnVector<block>{};
-		for (auto i = 0ull; i < rows; ++i)
+		if (mPipelineF4Corrections)
 		{
-			for (auto j = 0ull; j < cols;)
+			// Use the submission's two-pass exchange. Each outgoing buffer is owned
+			// by the socket, so later corrections can be sent before replies arrive.
+			// Only the selected OT values and message lengths are needed on the
+			// return path. Copying these values releases the larger correlation batches.
+			oc::AlignedUnVector<block> selectedMasks(out.size());
+			std::vector<u64> counts;
+			counts.reserve(mMod2F4Req.batchCount());
+			for (u64 offset = 0; offset < out.size();)
 			{
-				if (derandEnd == derand)
+				F4BitOtRecv ots;
+				co_await mMod2F4Req.get(ots);
+				const u64 count = std::min<u64>(ots.mOts.size(), out.size() - offset);
+				counts.push_back(count);
+				std::copy_n(ots.mOts.begin(), count, selectedMasks.begin() + offset);
+				oc::AlignedUnVector<block> correction(2 * count);
+				for (u64 j = 0; j < count; ++j)
 				{
-					ots.emplace_back();
-					co_await(mMod2F4Req.get(ots.back()));
-					lsbIter = ots.back().mChoiceLsb.data();
-					msbIter = ots.back().mChoiceMsb.data();
-
-					buff.resize(std::min<u64>(ots.back().mChoiceLsb.size(), remaining) * 2);
-					remaining -= buff.size() / 2;
-					derand = buff.data();
-					derandEnd = derand + buff.size();
+					correction[2 * j] = u0.data()[offset + j] ^ ots.mChoiceLsb[j];
+					correction[2 * j + 1] = u1.data()[offset + j] ^ ots.mChoiceMsb[j];
 				}
-
-				auto step = std::min<u64>(cols - j, (derandEnd - derand) / 2);
-				auto end = step + j;
-
-				for (; j < end; ++j)
-				{
-					assert(u0Iter == &u0(i, j));
-					assert(u1Iter == &u1(i, j));
-					derand[0] = *u0Iter++ ^ *lsbIter++;
-					derand[1] = *u1Iter++ ^ *msbIter++;
-
-					derand += 2;
-				}
-
-				if (derandEnd == derand)
-				{
-					co_await(sock.send(std::move(buff)));
-				}
+				co_await sock.send(std::move(correction));
+				offset += count;
 			}
+
+			oc::AlignedUnVector<block> reply;
+			u64 offset = 0;
+			for (const u64 count : counts)
+			{
+				reply.resize(2 * count);
+				co_await sock.recv(reply);
+				for (u64 j = 0; j < count; ++j)
+				{
+					out.data()[offset + j] = selectedMasks[offset + j] ^
+						(u0.data()[offset + j] & reply[2 * j]) ^
+						(u1.data()[offset + j] & reply[2 * j + 1]);
+				}
+				offset += count;
+			}
+			co_return;
 		}
 
-		assert(buff.size() == 0);
-
-		auto tIter = ots.begin();
-		auto outIter = out.data();
-		auto otIter = (block*)nullptr;
-		u0Iter = u0.data();
-		u1Iter = u1.data();
-		derand = nullptr;
-		derandEnd = nullptr;
-		remaining = rows * cols;
-		for (auto i = 0ull; i < rows; ++i)
+		F4BitOtRecv ots;
+		oc::AlignedUnVector<block> correction;
+		for (u64 offset = 0; offset < out.size();)
 		{
-			for (auto j = 0ull; j < cols; )
+			co_await mMod2F4Req.get(ots);
+			const u64 count = std::min<u64>(ots.mOts.size(), out.size() - offset);
+			correction.resize(2 * count);
+			for (u64 j = 0; j < count; ++j)
 			{
-
-				if (derand == derandEnd)
-				{
-					otIter = tIter->mOts.data();
-					buff.resize(std::min<u64>(tIter->mOts.size(), remaining) * 2);
-					remaining -= buff.size() / 2;
-					co_await(sock.recv(buff));
-
-					derand = buff.data();
-					derandEnd = derand + buff.size();
-					++tIter;
-				}
-
-				auto step = std::min<u64>(cols - j, (derandEnd - derand) / 2);
-				auto end = step + j;
-
-				for (; j < end; ++j)
-				{
-
-					assert((u0(i, j) & u1(i, j)) == oc::ZeroBlock);
-					assert(u0Iter == &u0(i, j));
-					assert(u1Iter == &u1(i, j));
-					assert(derand + 1 < derandEnd);
-					assert(outIter == &out(i, j));
-					assert(otIter < (tIter[-1].mOts.data() + tIter[-1].mOts.size()));
-
-					// if u = 0, w = hi0
-					// if u = 1, w = hi1 + t1
-					// if u = 2, w = m2 + t2
-					block w =
-						(*u0Iter++ & derand[0]) ^ // t1
-						(*u1Iter++ & derand[1]) ^ // t2
-						*otIter++;// m_u
-
-					//if (mDebug)// && i == mPrintI && (j == (mPrintJ / 128)))
-					//{
-					//    auto mPrintJ = 0;
-					//    auto bitIdx = mPrintJ % 128;
-					//    std::cout << j << " u " << bit(u1(i, j), bitIdx) << bit(u0(i, j), bitIdx) << std::endl;
-					//    std::cout << j << " t  _ " << bit(derand[0], bitIdx) << " " << bit(derand[1], bitIdx) << std::endl;
-					//    std::cout << j << " w  " << bit(w, bitIdx) << std::endl;
-					//}
-
-					*outIter++ = w;
-					derand += 2;
-
-				}
+				correction[2 * j] = u0.data()[offset + j] ^ ots.mChoiceLsb[j];
+				correction[2 * j + 1] = u1.data()[offset + j] ^ ots.mChoiceMsb[j];
 			}
+			co_await sock.send(correction);
+			co_await sock.recv(correction);
+			for (u64 j = 0; j < count; ++j)
+			{
+				out.data()[offset + j] = ots.mOts[j] ^
+					(u0.data()[offset + j] & correction[2 * j]) ^
+					(u1.data()[offset + j] & correction[2 * j + 1]);
+			}
+			offset += count;
 		}
 	}
 }

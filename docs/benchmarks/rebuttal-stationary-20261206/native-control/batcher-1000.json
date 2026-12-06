@@ -1,0 +1,354 @@
+{
+  "method": "batcher",
+  "profile": "wan",
+  "seed": 1000,
+  "run_id": "5c2ebb85df194aad8e1b5faa6b31a42e",
+  "binary_sha256": "dfa20226181ab01cf746645386428374c3998a52cddc30a83336cee90bbaab6e",
+  "windows_qpc": {
+    "boundaries": {
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s0.before_generator_init": [
+        459286631439,
+        459286663616
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s1.after_generator_init": [
+        459286692399,
+        459286741211
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s0.before_generator_init": [
+        459286724510,
+        459286762180
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s1.after_generator_init": [
+        459286786039,
+        459286814566
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s2.offline_boundary": [
+        459293537649,
+        459293565640
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s2.offline_boundary": [
+        459293974511,
+        459293997124
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s3.after_correlation_flush": [
+        459917195474,
+        459917308839
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s3.after_correlation_flush": [
+        459967947769,
+        459967970079
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s4.online_begin": [
+        459967990267,
+        459968012352
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s4.online_begin": [
+        459968190807,
+        459968204944
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s5.online_end": [
+        460752291925,
+        460752314219
+      ],
+      "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s5.online_end": [
+        460752674602,
+        460752690956
+      ]
+    },
+    "frequency": 10000000,
+    "start_qpc": 459279567483,
+    "end_qpc": 460767747997,
+    "observer_cpu_ticks_100ns": 3437500,
+    "notification_errors": 0,
+    "idle_safety_scans": 192,
+    "pending_targeted_checks": 2,
+    "notifications_consumed": 23,
+    "markers_recovered_by_fallback": 1
+  },
+  "rows": [
+    {
+      "type": "benchmark",
+      "method": "batcher",
+      "m": 1048576,
+      "n": 1048576,
+      "key_bits": 32,
+      "party": 0,
+      "real_crypto": true,
+      "verified": true,
+      "os_threads": 3,
+      "worker_pool_threads": 2,
+      "transport_revision": "separate-streams",
+      "seed": 1000,
+      "batch_size": 1048576,
+      "correlation_backend": "spin",
+      "noise_mode": "stationary",
+      "shuffle_schedule": "pipelined",
+      "cold_session": true,
+      "generator_init_ms": 5.166,
+      "setup_plus_offline_ms": 69538.504,
+      "correlation_concurrency": 2,
+      "setup_ms": 710.431,
+      "offline_ms": 68828.073,
+      "online_ms": 80023.145,
+      "offline_sent_bytes": 15208696,
+      "online_sent_bytes": 793794808,
+      "peak_rss_kib": 2330304,
+      "online_round_bound": 147,
+      "padded_ands": 3175107712,
+      "phase_profile": {
+        "version": 2,
+        "run_id": "5c2ebb85df194aad8e1b5faa6b31a42e",
+        "request_counts": {
+          "binary_ole": 0,
+          "random_ot": 0,
+          "f4_bit_ot": 0,
+          "trit_ot": 0
+        },
+        "events": [
+          {
+            "name": "before_generator_init",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s0.before_generator_init",
+            "wall_ns": 0,
+            "system_ns": 1796510988042836364,
+            "raw_ns": 245298661498,
+            "process_user_us": 110334,
+            "process_system_us": 11821,
+            "hook_raw_ns": 6504312,
+            "hook_system_ns": 6840409,
+            "thread_cpu_ns": 122155729,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "after_generator_init",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s1.after_generator_init",
+            "wall_ns": 5166220,
+            "system_ns": 1796510988048002602,
+            "raw_ns": 245303573693,
+            "process_user_us": 110670,
+            "process_system_us": 11857,
+            "hook_raw_ns": 4903015,
+            "hook_system_ns": 5156519,
+            "thread_cpu_ns": 122411593,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "offline_boundary",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s2.offline_boundary",
+            "wall_ns": 715597306,
+            "system_ns": 1796510988758433787,
+            "raw_ns": 245979075767,
+            "process_user_us": 627639,
+            "process_system_us": 164563,
+            "hook_raw_ns": 5828960,
+            "hook_system_ns": 6130247,
+            "thread_cpu_ns": 792085791,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "after_correlation_flush",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s3.after_correlation_flush",
+            "wall_ns": 69538503818,
+            "system_ns": 1796511056369302626,
+            "raw_ns": 313419751576,
+            "process_user_us": 128357076,
+            "process_system_us": 1701345,
+            "hook_raw_ns": 4219883,
+            "hook_system_ns": 4219947,
+            "thread_cpu_ns": 64321756992,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 15208696,
+            "correlation_received": 30783320
+          },
+          {
+            "name": "online_begin",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s4.online_begin",
+            "wall_ns": 69542001134,
+            "system_ns": 1796511056372799943,
+            "raw_ns": 313423248898,
+            "process_user_us": 128357300,
+            "process_system_us": 1701348,
+            "hook_raw_ns": 3652087,
+            "hook_system_ns": 3652211,
+            "thread_cpu_ns": 64321915394,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 15208696,
+            "correlation_received": 30783320
+          },
+          {
+            "name": "online_end",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p0.s5.online_end",
+            "wall_ns": 149565146044,
+            "system_ns": 1796511134371230860,
+            "raw_ns": 391854271172,
+            "process_user_us": 130774224,
+            "process_system_us": 2863179,
+            "hook_raw_ns": 4900871,
+            "hook_system_ns": 4999609,
+            "thread_cpu_ns": 65331124315,
+            "protocol_sent": 793794808,
+            "protocol_received": 793794808,
+            "correlation_sent": 15208696,
+            "correlation_received": 30783320
+          }
+        ]
+      }
+    },
+    {
+      "type": "benchmark",
+      "method": "batcher",
+      "m": 1048576,
+      "n": 1048576,
+      "key_bits": 32,
+      "party": 1,
+      "real_crypto": true,
+      "verified": true,
+      "os_threads": 3,
+      "worker_pool_threads": 2,
+      "transport_revision": "separate-streams",
+      "seed": 1000,
+      "batch_size": 1048576,
+      "correlation_backend": "spin",
+      "noise_mode": "stationary",
+      "shuffle_schedule": "pipelined",
+      "cold_session": true,
+      "generator_init_ms": 6.575,
+      "setup_plus_offline_ms": 64288.646,
+      "correlation_concurrency": 2,
+      "setup_ms": 765.252,
+      "offline_ms": 63523.394,
+      "online_ms": 80041.507,
+      "offline_sent_bytes": 30783320,
+      "online_sent_bytes": 793794808,
+      "peak_rss_kib": 2329448,
+      "online_round_bound": 147,
+      "padded_ands": 3175107712,
+      "phase_profile": {
+        "version": 2,
+        "run_id": "5c2ebb85df194aad8e1b5faa6b31a42e",
+        "request_counts": {
+          "binary_ole": 0,
+          "random_ot": 0,
+          "f4_bit_ot": 0,
+          "trit_ot": 0
+        },
+        "events": [
+          {
+            "name": "before_generator_init",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s0.before_generator_init",
+            "wall_ns": 0,
+            "system_ns": 1796510988032096915,
+            "raw_ns": 245288450164,
+            "process_user_us": 102083,
+            "process_system_us": 18229,
+            "hook_raw_ns": 15810513,
+            "hook_system_ns": 16628060,
+            "thread_cpu_ns": 120310914,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "after_generator_init",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s1.after_generator_init",
+            "wall_ns": 6574966,
+            "system_ns": 1796510988038671787,
+            "raw_ns": 245294701615,
+            "process_user_us": 102395,
+            "process_system_us": 18284,
+            "hook_raw_ns": 7320283,
+            "hook_system_ns": 7698953,
+            "thread_cpu_ns": 120574450,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "offline_boundary",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s2.offline_boundary",
+            "wall_ns": 771826658,
+            "system_ns": 1796510988803923594,
+            "raw_ns": 246022329087,
+            "process_user_us": 649366,
+            "process_system_us": 192544,
+            "hook_raw_ns": 3968967,
+            "hook_system_ns": 4174233,
+            "thread_cpu_ns": 841803178,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 0,
+            "correlation_received": 0
+          },
+          {
+            "name": "after_correlation_flush",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s3.after_correlation_flush",
+            "wall_ns": 64288645648,
+            "system_ns": 1796511051108705164,
+            "raw_ns": 308344596230,
+            "process_user_us": 114713237,
+            "process_system_us": 1563664,
+            "hook_raw_ns": 14332250,
+            "hook_system_ns": 14332617,
+            "thread_cpu_ns": 57572513443,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 30783320,
+            "correlation_received": 15208696
+          },
+          {
+            "name": "online_begin",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s4.online_begin",
+            "wall_ns": 69572848081,
+            "system_ns": 1796511056392907345,
+            "raw_ns": 313443356288,
+            "process_user_us": 114713736,
+            "process_system_us": 1563671,
+            "hook_raw_ns": 2863959,
+            "hook_system_ns": 2863883,
+            "thread_cpu_ns": 57578079515,
+            "protocol_sent": 0,
+            "protocol_received": 0,
+            "correlation_sent": 30783320,
+            "correlation_received": 15208696
+          },
+          {
+            "name": "online_end",
+            "key": "5c2ebb85df194aad8e1b5faa6b31a42e.p1.s5.online_end",
+            "wall_ns": 149614354681,
+            "system_ns": 1796511134409699949,
+            "raw_ns": 391891981318,
+            "process_user_us": 117153918,
+            "process_system_us": 2740926,
+            "hook_raw_ns": 3249710,
+            "hook_system_ns": 3315188,
+            "thread_cpu_ns": 58482169190,
+            "protocol_sent": 793794808,
+            "protocol_received": 793794808,
+            "correlation_sent": 30783320,
+            "correlation_received": 15208696
+          }
+        ]
+      }
+    }
+  ],
+  "host_before": {
+    "ac": "Online",
+    "power_events": []
+  },
+  "host_after": {
+    "ac": "Online",
+    "power_events": []
+  }
+}

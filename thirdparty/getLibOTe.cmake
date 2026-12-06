@@ -2,8 +2,7 @@
 set(USER_NAME           )      
 set(TOKEN               )      
 set(GIT_REPOSITORY      "https://github.com/osu-crypto/libOTe.git")
-set(GIT_TAG             "657f6da90bff5774a2d01c824e997572d5e8ba00")
-
+set(GIT_TAG             "1acd63e345d638aaebfabff0885dc269c8733873")
 set(DEP_NAME            libOTe)          
 set(CLONE_DIR "${SECUREJOIN_THIRDPARTY_CLONE_DIR}/${DEP_NAME}")
 #set(BUILD_DIR "${CLONE_DIR}/out/build/${SECUREJOIN_CONFIG}")
@@ -23,9 +22,8 @@ endif()
 string (REPLACE ";" "%" CMAKE_PREFIX_PATH_STR "${CMAKE_PREFIX_PATH}")
 
 find_program(GIT git REQUIRED)
-set(DOWNLOAD_CMD  ${GIT} clone --recursive ${GIT_REPOSITORY})
+set(DOWNLOAD_CMD  ${GIT} clone ${GIT_REPOSITORY})
 set(CHECKOUT_CMD  ${GIT} checkout ${GIT_TAG})
-set(SUBMODULE_CMD   ${GIT} submodule update --recursive)
     
 
 message("============= Building ${DEP_NAME} =============")
@@ -34,9 +32,16 @@ if(NOT EXISTS ${CLONE_DIR})
 endif()
 
 
+execute_process(COMMAND ${GIT} cat-file -e ${GIT_TAG}^{commit} WORKING_DIRECTORY ${CLONE_DIR}
+    RESULT_VARIABLE tag_missing ERROR_QUIET)
+if(tag_missing)
+    run(NAME "Fetch pinned libOTe" CMD ${GIT} fetch origin ${GIT_TAG} WD ${CLONE_DIR})
+endif()
 run(NAME "libOTe Checkout ${GIT_TAG} " CMD ${CHECKOUT_CMD}  WD ${CLONE_DIR})
-run(NAME "libOTe submodule"       CMD ${SUBMODULE_CMD} WD ${CLONE_DIR})
+run(NAME "Initialize libOTe submodules" CMD ${GIT} submodule update --init --recursive WD ${CLONE_DIR})
 
+set(ENABLE_SPIN ON)
+option(ENABLE_LOGVOLE "Build libOTe LogVOLE" OFF)
 option(ENABLE_CIRCUITS " " true)
 if(ENABLE_MOCK_OT)
 else()
@@ -58,6 +63,13 @@ set(OC_THIRDPARTY_CLONE_DIR ${SECUREJOIN_THIRDPARTY_CLONE_DIR})
 set(ENABLE_ASAN ${SECUREJOIN_ENABLE_ASAN})
 set(ENABLE_BOOST ${SECUREJOIN_ENABLE_BOOST})
 set(OC_THIRDPARTY_INSTALL_PREFIX ${SECUREJOIN_THIRDPARTY_DIR})
+if(NOT DEFINED OC_THIRDPARTY_HINT)
+    set(OC_THIRDPARTY_HINT "${OC_THIRDPARTY_INSTALL_PREFIX}")
+endif()
+if(NOT APPLE)
+    # The Montgomery backend requires the libOTe fork of libsodium.
+    option(FETCH_SODIUM "Fetch the libsodium revision pinned by cryptoTools" ON)
+endif()
 set(LIBOTE_BUILD_DIR ${SECUREJOIN_BUILD_DIR})
 
 

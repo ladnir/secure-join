@@ -12,7 +12,8 @@ namespace secJoin
     class PackedLogStar
     {
     public:
-        void init(u64 n, u64 keyBits, u64 block, CorGenerator& cor, bool optimized = true);
+        void init(u64 n, u64 keyBits, u64 block, CorGenerator& cor, bool optimized = true,
+            bool pipelineShuffleCorrections = true);
         void preprocess();
         macoro::task<> prepare(coproto::Socket& sock, PRNG& prng);
         macoro::task<> merge(const BinMatrix& x, const BinMatrix& y,

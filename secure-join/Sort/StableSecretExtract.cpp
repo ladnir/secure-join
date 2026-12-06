@@ -12,7 +12,8 @@ namespace secJoin
         u64 word(const u8* p, u64 bytes) { u64 value = 0; std::memcpy(&value, p, bytes); return value; }
     }
 
-    void StableSecretExtract::init(u64 rows_, u64 active_, u64 payloadBits_, CorGenerator& cor, bool suppliedRanks_)
+    void StableSecretExtract::init(u64 rows_, u64 active_, u64 payloadBits_, CorGenerator& cor, bool suppliedRanks_,
+        std::optional<bool> pipelineShuffleCorrections)
     {
         if (initialized || !rows_ || rows_ >= (u64(1) << 32) || !active_ || active_ > rows_ ||
             active_ > (u64(1) << 31) || !payloadBits_ || payloadBits_ > 32 ||
@@ -31,6 +32,8 @@ namespace secJoin
             ranks.init(rows, circuit, cor);
         }
         gen.init(role, rows, oc::divCeil(rankBits + payloadBits + 1, 8), cor);
+        if (pipelineShuffleCorrections.has_value())
+            gen.setPipelineF4Corrections(*pipelineShuffleCorrections);
         initialized = true;
     }
 

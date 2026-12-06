@@ -15,6 +15,7 @@ void AltModWPrf_keyMultF3_test(const oc::CLP& cmd);
 
 void AltModWPrf_mod2Ole_test(const oc::CLP& cmd);
 void AltModWPrf_mod2OtF4_test(const oc::CLP& cmd);
+void AltModWPrf_pipelinedF4_test();
 
 void AltModWPrf_mod3_test(const oc::CLP& cmd);
 void AltModWPrf_plain_test();

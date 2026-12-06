@@ -1,0 +1,27 @@
+{
+  "executable": "paper_pool",
+  "sha256": "dfa20226181ab01cf746645386428374c3998a52cddc30a83336cee90bbaab6e",
+  "original_source_sha256": {
+    "paper_benchmark.cpp": "903e1216ad268e550b31992a87c412298a4abd3ae724c765ea40aaa92ae63200",
+    "PackedLogStar.cpp": "592d90a56fbc7be6c2816f0d8ff57c64831131b35855d15e24b0dc5b92ae152d"
+  },
+  "diagnostic_sources": {
+    "paper_benchmark.cpp": "c6962d33b1af5c2045f4c24fba6c7e1a169e0cb5b2471a3b0c064e6a8cfab3a3",
+    "PackedLogStar.cpp": "bbefc220188003f6090458d6f87f20bb87503a34e5e73b456dffd4502ee9e002"
+  },
+  "header_sha256": "8ca7ec518dcf9e8e3af796935d70292eea939fc7e5ad6a985f3ef764c3661fb4",
+  "archives": {
+    "build/secure-join/libsecureJoin.a": "abbd63e2105a948a01172e022327106fb98d94429fa8b521ec058f93adf937c4",
+    "build/libOTe/libOTe/liblibOTe.a": "440d682a2356aa6f5d5e30fe4c534d51653f3fd9588b613744c4b50180d9e3c5",
+    "build/libOTe/cryptoTools/cryptoTools/libcryptoTools.a": "d83d3fcc2726eef488f827dae6b7683de77845b8c6e6c06d4c9e4c7c9934d395",
+    "install/lib/libsodium.a": "1c4cf3e43e95a052e2582b194b9fc9e07daccb8cc3b4e736077b26f4b1704654",
+    "build/coproto/coproto/libcoproto.a": "1f60133390ea82ae73db041257132806d01e760136a97b04d87e7dd373b24261",
+    "install/lib/libboost_thread.a": "db6b5517621e42d28e4f3e29e358a97d16e57b58afb2c243c433987c1b7553aa",
+    "install/lib/libboost_atomic.a": "980a70c92b176acadd5ce1f723b0c9687ff7be31cc6b6faa908052bd3e6fdd71",
+    "install/lib/libboost_chrono.a": "a1bef441b8b0ed034380233d73fe810c33647ac1189f1b07c2d60a211e9e7861",
+    "install/lib/libboost_container.a": "f5913dcef18ef3c8973f56946a28ab32f07a19bb2f9084db7b6d1cb714e9a0a7",
+    "install/lib/libboost_date_time.a": "cc0f001d921fa32c9eb4632387975a5b221a124041413855e2072bd0a61fae5a",
+    "build/macoro/macoro/libmacoro.a": "ebec38ae29ac601a1e0af4fa971066515c0da32f5da1f90ca25b1166062963d8",
+    "install/lib/libspin.a": "cd08a10a38459c012f8e8a30be23da65cd6e2ccd7cecdcc0ce7f54dd4ab63f19"
+  }
+}

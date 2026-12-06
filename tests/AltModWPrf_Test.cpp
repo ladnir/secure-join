@@ -163,7 +163,30 @@ void AltModWPrf_mod3BitDecompostion_test()
 
 void AltModWPrf_sampleMod3_test(const oc::CLP& cmd)
 {
-
+	{
+		// Only lane 31 needs a refill. A one-block tail must still consume it.
+		PRNG prng(block(0, 7));
+		const auto firstBlock = prng.mBlockIdx;
+		std::array<block, 1> msb, lsb;
+		sampleMod3Lookup(prng, msb, lsb);
+		if (prng.mBlockIdx != firstBlock + 128 + 8)
+			throw RTE_LOC;
+	}
+	{
+		// The 65th output block crosses the 128-block random buffer refill.
+		PRNG prng(oc::ZeroBlock);
+		const auto firstBlock = prng.mBlockIdx;
+		std::array<block, 65> msb, lsb;
+		sampleMod3Lookup(prng, msb, lsb);
+		// This seed uses two 128-block fills and one 8-block rejection refill.
+		if (prng.mBlockIdx != firstBlock + 2 * 128 + 8 || prng.mBytesIdx != 0)
+			throw RTE_LOC;
+		if (msb.front() != block(0x4891092ad0281014ull, 0xb804758096382277ull) ||
+			lsb.front() != block(0x1648668104450b62ull, 0x439b084468069488ull) ||
+			msb.back() != block(0x850452644220150bull, 0x089706388b014672ull) ||
+			lsb.back() != block(0x0a9a08102c530234ull, 0x360850075462380dull))
+			throw RTE_LOC;
+	}
 	std::array<std::array<u8, 5>, 256>const mod3TableFull{ {
 	{  0, 0, 0, 0, 0},{  1, 0, 0, 0, 0},{  2, 0, 0, 0, 0},{  0, 1, 0, 0, 0},{  1, 1, 0, 0, 0},{  2, 1, 0, 0, 0},{  0, 2, 0, 0, 0},{  1, 2, 0, 0, 0},
 	{  2, 2, 0, 0, 0},{  0, 0, 1, 0, 0},{  1, 0, 1, 0, 0},{  2, 0, 1, 0, 0},{  0, 1, 1, 0, 0},{  1, 1, 1, 0, 0},{  2, 1, 1, 0, 0},{  0, 2, 1, 0, 0},
@@ -598,7 +621,7 @@ void AltModWPrf_keyMult_test(const oc::CLP& cmd)
 
 		std::vector<std::array<block, 2>> sendOTSender(AltModPrf::KeySize);
 		std::vector<block> recvOTRecver(AltModPrf::KeySize);
-		AltModPrf::KeyType sendKey, recvKey, key;
+		AltModPrf::BinaryKey sendKey, recvKey, key;
 		prng.get(sendOTSender.data(), sendOTSender.size());
 		sendKey = prng.get();
 		recvKey = prng.get();
@@ -705,7 +728,7 @@ void AltModWPrf_keyMultF3_test(const oc::CLP& cmd)
 
 		std::vector<std::array<block, 2>> sendOTSender(AltModPrf::KeySize);
 		std::vector<block> recvOTRecver(AltModPrf::KeySize);
-		AltModPrf::KeyType sendKey, recvKey, key;
+		AltModPrf::BinaryKey sendKey, recvKey, key;
 		prng.get(sendOTSender.data(), sendOTSender.size());
 		sendKey = prng.get();
 		recvKey = prng.get();
@@ -1069,6 +1092,75 @@ void AltModWPrf_mod2OtF4_test(const oc::CLP& cmd)
 }
 
 
+void AltModWPrf_pipelinedF4_test()
+{
+	constexpr u64 inputs = 129, rows = AltModPrf::MidSize, cols = 256;
+	constexpr u64 batchSize = 32768, prefixSize = 128;
+	std::array<oc::Matrix<block>, 2> low, high;
+	for (u64 party = 0; party < 2; ++party)
+	{
+		oc::Matrix<u16> trits(rows, cols);
+		for (u64 i = 0; i < trits.size(); ++i)
+			trits.data()[i] = party == 0 ? i % 3 : (i / 3) % 3;
+		low[party].resize(rows, cols / 128);
+		high[party].resize(rows, cols / 128);
+		mod3BitDecompostion(trits, low[party], high[party]);
+	}
+
+	auto run = [&](bool pipelined) {
+		auto sockets = coproto::LocalAsyncSocket::makePair();
+		auto correlations = coproto::LocalAsyncSocket::makePair();
+		PRNG prng0(oc::ZeroBlock), prng1(oc::OneBlock);
+		CorGenerator gen0, gen1;
+		gen0.init(correlations[0].fork(), prng0, 0, 2, batchSize, false);
+		gen1.init(correlations[1].fork(), prng1, 1, 2, batchSize, false);
+		gen0.mGenState->mPipelineF4Corrections = pipelined;
+		gen1.mGenState->mPipelineF4Corrections = pipelined;
+
+		// Offset this request so the first segment ends mid-row and the last
+		// contains only one packed block. Both modes use real correlations.
+		gen0.request<F4BitOtSend>(prefixSize);
+		gen1.request<F4BitOtRecv>(prefixSize);
+		AltModWPrfSender sender;
+		AltModWPrfReceiver receiver;
+		sender.init(inputs, gen0);
+		receiver.init(inputs, gen1);
+		const auto& segments = receiver.mMod2F4Req.mReqState->mBatches_;
+		if (receiver.mPipelineF4Corrections != pipelined || segments.size() != 3 ||
+			segments[0].mBegin != prefixSize || segments[0].mSize != batchSize - prefixSize ||
+			segments[1].mSize != batchSize || segments[2].mSize != prefixSize)
+			throw RTE_LOC;
+		sender.preprocess();
+		receiver.preprocess();
+		std::array<oc::Matrix<block>, 2> shares;
+		for (auto& share : shares)
+			share.resize(rows, cols / 128);
+		auto tasks = macoro::sync_wait(macoro::when_all_ready(
+			sender.mod2OtF4(low[0], high[0], shares[0], sockets[0]),
+			receiver.mod2OtF4(low[1], high[1], shares[1], sockets[1]),
+			gen0.start(), gen1.start()));
+		std::apply([](auto&... task) { (task.result(), ...); }, tasks);
+
+		auto result = reveal(shares);
+		for (u64 row = 0; row < rows; ++row)
+		{
+			auto bits = oc::BitIterator(reinterpret_cast<u8*>(result[row].data()));
+			for (u64 col = 0; col < cols; ++col)
+			{
+				const auto lane = row * cols + col;
+				const auto expected = ((lane % 3 + (lane / 3) % 3) % 3) % 2;
+				if (*bits++ != expected)
+					throw RTE_LOC;
+			}
+		}
+		return std::array<u64, 4>{sockets[0].bytesSent(), sockets[1].bytesSent(),
+			correlations[0].bytesSent(), correlations[1].bytesSent()};
+	};
+	const auto streamingBytes = run(false);
+	if (run(true) != streamingBytes)
+		throw RTE_LOC;
+}
+
 void AltModWPrf_mod3_test(const oc::CLP& cmd)
 {
 
@@ -1181,10 +1273,10 @@ void AltModWPrf_plain_test()
 	u64 m = 256;
 	u64 t = 128;
 	PRNG prng(oc::ZeroBlock);
-	AltModPrf::KeyType kk = prng.get();
+	auto kk = AltModPrf::KeyType::sample(prng);
 	oc::block xx = prng.get();
 
-	AltModPrf::KeyType x;
+	AltModPrf::BinaryKey x;
 	AltModPrf::expandInput(xx, x);
 	//if (x.size() > 1) {
 
@@ -1207,7 +1299,7 @@ void AltModWPrf_plain_test()
 	for (u64 i = 0; i < n; ++i)
 	{
 		X[i] = *oc::BitIterator((u8*)&x, i);
-		K[i] = *oc::BitIterator((u8*)&prf.mExpandedKey, i);
+		K[i] = *oc::BitIterator((u8*)&kk.binary, i);
 		H[i] = X[i] & K[i];
 
 		//if (i < 20)
@@ -1229,7 +1321,7 @@ void AltModWPrf_plain_test()
 
 	for (u64 i = 0; i < m; ++i)
 	{
-		W[i] = (U[i] % 3) % 2;
+		W[i] = ((U[i] + kk.offset[i]) % 3) % 2;
 	}
 	for (u64 i = 0; i < t; ++i)
 	{
@@ -1243,6 +1335,45 @@ void AltModWPrf_plain_test()
 			throw RTE_LOC;
 		}
 	}
+
+	// Independent raw inputs, including a partially filled SIMD column.
+	constexpr u64 count = 129;
+	oc::Matrix<block> raw(n, 2);
+	prng.get(raw.data(), raw.size());
+	std::vector<block> result(count);
+	for (bool zeroOffset : { false, true })
+	{
+		auto key = kk;
+		if (zeroOffset)
+			key.offset.fill(0);
+		prf.setKey(key);
+		prf.evalExpanded(raw, result);
+		for (u64 lane = 0; lane < count; ++lane)
+		{
+			for (u64 i = 0; i < n; ++i)
+				H[i] = bit(raw.data(i), lane) & K[i];
+			AltModPrf::mACode.encode<u64>(H, U);
+			for (u64 j = 0; j < m; ++j)
+				W[j] = zeroOffset ? U[j] % 2 : ((U[j] + key.offset[j]) % 3) % 2;
+			for (u64 i = 0; i < t; ++i)
+			{
+				u64 expected = 0;
+				for (u64 j = 0; j < m; ++j)
+					expected ^= B(i, j) & W[j];
+				if (bit(result[lane], i) != expected)
+					throw RTE_LOC;
+			}
+		}
+	}
+	auto invalid = kk;
+	invalid.offset.back() = 3;
+	try
+	{
+		prf.setKey(invalid);
+		throw RTE_LOC;
+	}
+	catch (const std::invalid_argument&) {}
+	prf.setKey(kk);
 
 	{
 		std::vector<block> x(len), y(len);
@@ -1260,7 +1391,7 @@ void AltModWPrf_plain_test()
 
 			for (u64 i = 0; i < len; ++i)
 			{
-				AltModPrf::KeyType exp;
+				AltModPrf::BinaryKey exp;
 				prf.expandInput(x[i], exp);
 				for (u64 j = 0; j < 4; ++j)
 					if (ext[i][j] != exp[j])
@@ -1309,15 +1440,15 @@ void AltModProtoCheck(AltModWPrfSender& sender, AltModWPrfReceiver& recver)
 	auto key = sender.getKey();
 	if (recver.getKey())
 	{
-		key = key ^ *recver.getKey();
+		key = AltModPrf::KeyType::combineShares(key, *recver.getKey());
 	}
 
 	for (u64 ii = 0; ii < n; ++ii)
 	{
 
 		std::array<u16, AltModPrf::KeySize> h;
-		AltModPrf::KeyType X;
-		std::array< AltModPrf::KeyType, 2> XShares;
+		AltModPrf::BinaryKey X;
+		std::array< AltModPrf::BinaryKey, 2> XShares;
 		AltModPrf::expandInput(x[ii], X);
 		if (sender.mDebugInput.size())
 		{
@@ -1355,7 +1486,7 @@ void AltModProtoCheck(AltModWPrfSender& sender, AltModWPrfReceiver& recver)
 		//				throw RTE_LOC;
 
 		//			u8 xi = bit(XShares[j], i);
-		//			u8 ki = bit(key, i);
+		//			u8 ki = bit(key.binary, i);
 		//			h[i] = ki & xi;
 
 		//			assert(rkx0.cols() == oc::divCeil(x.size(), 128));
@@ -1384,7 +1515,7 @@ void AltModProtoCheck(AltModWPrfSender& sender, AltModWPrfReceiver& recver)
 				throw RTE_LOC;
 
 			u8 xi = bit(X, i);
-			u8 ki = bit(key, i);
+			u8 ki = bit(key.binary, i);
 			h[i] = ki & xi;
 
 			assert(recver.mDebugEk0.cols() == oc::divCeil(x.size(), 128));
@@ -1417,6 +1548,8 @@ void AltModProtoCheck(AltModWPrfSender& sender, AltModWPrfReceiver& recver)
 			for (u64 i = 0; i < AltModPrf::KeySize; ++i)
 				out[i] = h[i];
 			AltModPrf::mACode.encode<u8>(out, u.mData);
+			for (u64 i = 0; i < u.mData.size(); ++i)
+				u.mData[i] = (u.mData[i] + key.offset[i]) % 3;
 		}
 		//AltModPrf::mtxMultA(h, u);
 
@@ -1495,7 +1628,7 @@ void AltModWPrf_proto_test(const oc::CLP& cmd)
 	PRNG prng0(oc::ZeroBlock);
 	PRNG prng1(oc::OneBlock);
 
-	AltModPrf dm(prng0.get());
+	AltModPrf dm(AltModPrf::KeyType::sample(prng0));
 
 	CorGenerator ole0, ole1;
 	ole0.init(sock[0].fork(), prng0, 0, 1, 1 << 18, cmd.getOr("mock", 1));
@@ -1512,7 +1645,7 @@ void AltModWPrf_proto_test(const oc::CLP& cmd)
 		{
 			sk[i][0] = oc::block(i, 0);
 			sk[i][1] = oc::block(i, 1);
-			rk[i] = oc::block(i, *oc::BitIterator((u8*)&dm.mExpandedKey, i));
+			rk[i] = oc::block(i, *oc::BitIterator((u8*)&dm.mKey.binary, i));
 		}
 		sender.init(n, ole0, AltModPrfKeyMode::SenderOnly, AltModPrfInputMode::ReceiverOnly, dm.getKey(), rk);
 		recver.init(n, ole1, AltModPrfKeyMode::SenderOnly, AltModPrfInputMode::ReceiverOnly, {}, sk);
@@ -1549,12 +1682,10 @@ void AltModWPrf_proto_test(const oc::CLP& cmd)
 	AltModPrf prf(sender.getKey());
 	std::vector<block> y(x.size());
 	prf.eval(x, y);
+	if (debug)
+		AltModProtoCheck(sender, recver);
 	for (u64 ii = 0; ii < n; ++ii)
 	{
-		if (debug)
-		{
-			AltModProtoCheck(sender, recver);
-		}
 
 		auto yy = (y0[ii] ^ y1[ii]);
 		if (yy != y[ii])
@@ -1593,10 +1724,9 @@ void AltModWPrf_sharedKey_test(const oc::CLP& cmd)
 	PRNG prng0(oc::ZeroBlock);
 	PRNG prng1(oc::OneBlock);
 
-	AltModPrf dm_(prng0.get());
-	AltModPrf::KeyType k = dm_.mExpandedKey;
-	AltModPrf::KeyType k1 = prng0.get();
-	AltModPrf::KeyType k0 = k1 ^ k;
+	auto k0 = AltModPrf::KeyType::sample(prng0);
+	auto k1 = AltModPrf::KeyType::sample(prng0);
+	AltModPrf dm_(AltModPrf::KeyType::combineShares(k0, k1));
 
 	CorGenerator ole0, ole1;
 	ole0.init(sock[0].fork(), prng0, 0, 1, 1 << 18, cmd.getOr("mock", 1));
@@ -1613,15 +1743,15 @@ void AltModWPrf_sharedKey_test(const oc::CLP& cmd)
 		{
 			sk[i][0] = oc::block(i, 0);
 			sk[i][1] = oc::block(i, 1);
-			rk[i] = oc::block(i, *oc::BitIterator((u8*)&k1, i));
+			rk[i] = oc::block(i, *oc::BitIterator((u8*)&k1.binary, i));
 		}
 		sender.init(n, ole0, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly, k1, rk);
 		recver.init(n, ole1, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly, k0, sk);
 	}
 	else
 	{
-		sender.init(n, ole0, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly, k1);
-		recver.init(n, ole1, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly, k0);
+		sender.init(n, ole0, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly);
+		recver.init(n, ole1, AltModPrfKeyMode::Shared, AltModPrfInputMode::ReceiverOnly);
 	}
 
 	auto r = coproto::sync_wait(coproto::when_all_ready(
@@ -1652,6 +1782,8 @@ void AltModWPrf_sharedKey_test(const oc::CLP& cmd)
 	}
 
 	std::vector<block> y(x.size());
+	if (cmd.isSet("doKeyGen"))
+		dm_.setKey(AltModPrf::KeyType::combineShares(sender.getKey(), *recver.getKey()));
 	dm_.eval(x, y);
 	for (u64 ii = 0; ii < n; ++ii)
 	{
@@ -1687,7 +1819,7 @@ void mod3Add(block& zMsb, block& zLsb, block& xMsb, block& xLsb, block& yMsb, bl
 		span<block>(&yMsb, 1),
 		span<block>(&yLsb, 1));
 }
-void AltModWPrf_shared_test(const oc::CLP& cmd)
+static void checkSharedPrf(const oc::CLP& cmd, bool raw, bool generateKey)
 {
 	oc::Timer timer;
 	timer.setTimePoint("param");
@@ -1713,10 +1845,9 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 	auto sock = coproto::LocalAsyncSocket::makePair();
 	auto sock2 = coproto::LocalAsyncSocket::makePair();
 
-	AltModPrf dm_(prng0.get());
-	AltModPrf::KeyType k = dm_.mExpandedKey;
-	AltModPrf::KeyType k1 = prng0.get();
-	AltModPrf::KeyType k0 = k1 ^ k;
+	auto k0 = AltModPrf::KeyType::sample(prng0);
+	auto k1 = AltModPrf::KeyType::sample(prng0);
+	AltModPrf dm_(AltModPrf::KeyType::combineShares(k0, k1));
 
 	oc::AlignedUnVector<block> x0(n), x1(n);
 	CorGenerator ole0, ole1;
@@ -1753,7 +1884,7 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 	}
 	timer.setTimePoint("pre");
 
-	if (cmd.isSet("doKeyGen") == false)
+	if (!generateKey)
 	{
 		std::vector<oc::block> rk0(AltModPrf::KeySize), rk1(AltModPrf::KeySize);
 		std::vector<std::array<oc::block, 2>> sk0(AltModPrf::KeySize), sk1(AltModPrf::KeySize);
@@ -1761,10 +1892,10 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 		{
 			sk1[i][0] = oc::block(i, 0);
 			sk1[i][1] = oc::block(i, 1);
-			rk1[i] = oc::block(i, *oc::BitIterator((u8*)&k1, i));
+			rk1[i] = oc::block(i, *oc::BitIterator((u8*)&k1.binary, i));
 			sk0[i][0] = oc::block(i, 0);
 			sk0[i][1] = oc::block(i, 1);
-			rk0[i] = oc::block(i, *oc::BitIterator((u8*)&k0, i));
+			rk0[i] = oc::block(i, *oc::BitIterator((u8*)&k0.binary, i));
 		}
 		timer.setTimePoint("in0");
 
@@ -1774,14 +1905,22 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 	}
 	else
 	{
-		sender.init(n, ole0, AltModPrfKeyMode::Shared, AltModPrfInputMode::Shared, k1);
-		recver.init(n, ole1, AltModPrfKeyMode::Shared, AltModPrfInputMode::Shared, k0);
+		sender.init(n, ole0, AltModPrfKeyMode::Shared, AltModPrfInputMode::Shared);
+		recver.init(n, ole1, AltModPrfKeyMode::Shared, AltModPrfInputMode::Shared);
 	}
 	timer.setTimePoint("init");
 
+	oc::Matrix<block> raw0, raw1;
+	if (raw)
+	{
+		raw0.resize(AltModPrf::KeySize, oc::divCeil(n, 128));
+		raw1.resize(raw0.rows(), raw0.cols());
+		prng0.get(raw0.data(), raw0.size());
+		prng1.get(raw1.data(), raw1.size());
+	}
 	auto r = coproto::sync_wait(coproto::when_all_ready(
-		sender.evaluate(x0, y0, sock[0], prng0),
-		recver.evaluate(x1, y1, sock[1], prng1),
+		raw ? sender.evaluateExpanded(raw0, y0, sock[0]) : sender.evaluate(x0, y0, sock[0], prng0),
+		raw ? recver.evaluateExpanded(raw1, y1, sock[1]) : recver.evaluate(x1, y1, sock[1], prng1),
 		ole0.start(),
 		ole1.start()
 	));
@@ -1802,13 +1941,22 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 	if (noCheck)
 		return;
 
-	if (debug)
+	if (debug && !raw)
 	{
 		AltModProtoCheck(sender, recver);
 	}
 
 	std::vector<block> y(x.size());
-	dm_.eval(x, y);
+	if (generateKey)
+		dm_.setKey(AltModPrf::KeyType::combineShares(sender.getKey(), *recver.getKey()));
+	if (raw)
+	{
+		for (u64 i = 0; i < raw0.size(); ++i)
+			raw0.data()[i] ^= raw1.data()[i];
+		dm_.evalExpanded(raw0, y);
+	}
+	else
+		dm_.eval(x, y);
 	for (u64 ii = 0; ii < n; ++ii)
 	{
 		auto yy = (y0[ii] ^ y1[ii]);
@@ -1822,4 +1970,13 @@ void AltModWPrf_shared_test(const oc::CLP& cmd)
 	}
 
 
+}
+
+void AltModWPrf_shared_test(const oc::CLP& cmd)
+{
+	const bool raw = cmd.isSet("raw");
+	const bool generateKey = cmd.isSet("doKeyGen");
+	checkSharedPrf(cmd, raw, generateKey);
+	if (!raw && !generateKey)
+		checkSharedPrf(cmd, true, true);
 }

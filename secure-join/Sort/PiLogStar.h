@@ -17,6 +17,8 @@ namespace secJoin
         // Size-independent circuit/reuse optimizations, also applied to the
         // Batcher baseline. False retains the archived implementation schedule.
         bool optimized = true;
+        // Send shuffle wPRF corrections ahead of replies. Streaming uses less memory.
+        bool pipelineShuffleCorrections = true;
     };
 
     struct PiLogStarStage

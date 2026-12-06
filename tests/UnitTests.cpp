@@ -66,6 +66,7 @@ namespace secJoin_Tests
             t.add("AltModWPrf_mod3_test                           ", AltModWPrf_mod3_test);
             t.add("AltModWPrf_mod2Ole_test                        ", AltModWPrf_mod2Ole_test);
             t.add("AltModWPrf_mod2OtF4_test                       ", AltModWPrf_mod2OtF4_test);
+            t.add("AltModWPrf_pipelinedF4_test                    ", AltModWPrf_pipelinedF4_test);
             
             t.add("AltModWPrf_plain_test                          ", AltModWPrf_plain_test);
             t.add("AltModWPrf_proto_test                          ", AltModWPrf_proto_test);
@@ -81,6 +82,7 @@ namespace secJoin_Tests
             t.add("ComposedPerm_derandomize_test                 ", ComposedPerm_derandomize_test);
 
             t.add("AltModPerm_setup_test                         ", AltModPerm_setup_test);
+            t.add("AltModComposedPerm_schedule_test              ", AltModComposedPerm_schedule_test);
             t.add("AltModComposedPerm_setup_test                 ", AltModComposedPerm_setup_test);
 
             t.add("LowMC_eval_test                               ", LowMC_eval_test);
@@ -96,6 +98,7 @@ namespace secJoin_Tests
             t.add("RadixSort_mock_test                           ", RadixSort_mock_test);
 
 
+            t.add("perfectShuffle_span_Test                      ", perfectShuffle_span_Test);
             t.add("AggTree_plain_Test                            ", AggTree_plain_Test);
             t.add("AggTree_levelReveal_Test                      ", AggTree_levelReveal_Test);
             t.add("AggTree_dup_pre_levelReveal_Test              ", AggTree_dup_pre_levelReveal_Test);
@@ -137,6 +140,8 @@ namespace secJoin_Tests
             t.add("WhereParser_BoolOps_Test                      ", WhereParser_BoolOps_Test);
             t.add("WhereParser_Big_Test                          ", WhereParser_Big_Test);
             
+            t.add("CorGenerator_SpinWorkers_Test                 ", CorGenerator_SpinWorkers_Test);
+
             //t.add("Where_genWhBundle_Test                        ", WhereParser_genWhBundle_Test);
             //t.add("WhereParser_ArrType_Equals_Test               ", WhereParser_ArrType_Equals_Test);
             //t.add("WhereParser_ArrType_Not_Equals_Test           ", WhereParser_ArrType_Not_Equals_Test);

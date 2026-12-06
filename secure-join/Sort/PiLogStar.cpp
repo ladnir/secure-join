@@ -114,7 +114,7 @@ namespace secJoin
             outerBlock < n && outerBlock <= opts.baseCase && outerBlock <= 16)
         {
             m->packed = std::make_unique<PackedLogStar>();
-            m->packed->init(n, keyBits, outerBlock, cor, opts.optimized);
+            m->packed->init(n, keyBits, outerBlock, cor, opts.optimized, opts.pipelineShuffleCorrections);
             m->expanded = 4 * n;
             m->stats = m->packed->stats;
             m->totalComparisons = m->packed->comparisons();
@@ -140,6 +140,7 @@ namespace secJoin
             l.medians.init(count, size / l.block, m->orderBits, (m->orderBytes + 4) * 8, cor, blockIndexBits,
                 opts.optimized, opts.optimized);
             l.permGen.init(m->role, l.blocks, l.block * m->rowBytes + 1 + 4, cor);
+            l.permGen.setPipelineF4Corrections(opts.pipelineShuffleCorrections);
             l.prefix.init(count, l.blocksPerBatch, l.block * m->rowBytes * 8, cor);
             u64 maskComparisons = 0;
             l.mask.init(l.blocks * l.block, maskCircuit(m->orderBits, opts.optimized, maskComparisons), cor);
@@ -164,6 +165,7 @@ namespace secJoin
             m->compact.mL = 1;
             m->compact.init(m->role, m->expanded, 1, cor);
             m->compactGen.init(m->role, m->expanded, 8, cor); // u32 data + u32 derandomization
+            m->compactGen.setPipelineF4Corrections(opts.pipelineShuffleCorrections);
             const auto& r = m->compact.mRounds[0];
             m->stats.push_back({"stable_compaction", 1, m->expanded, 0,
                 rounds(r.mIndexToOneHotGmw) + rounds(r.mArithToBinGmw),

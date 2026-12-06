@@ -200,7 +200,8 @@ namespace secJoin
         }
     }
 
-    void PackedLogStar::init(u64 n_, u64 keyBits, u64 block_, CorGenerator& cor, bool optimized_)
+    void PackedLogStar::init(u64 n_, u64 keyBits, u64 block_, CorGenerator& cor, bool optimized_,
+        bool pipelineShuffleCorrections)
     {
         optimized = optimized_;
         n = n_; bits = keyBits; block = block_; blocks = 2 * n / block;
@@ -209,9 +210,19 @@ namespace secJoin
         orderBits = bits + 1 + offsetBits;
         std::vector<u64> ids;
         for (u64 i = 0; i < idBits; ++i) ids.push_back(i);
+#ifdef SECUREJOIN_PAPER_POOL
+        // Queue the two permutation correlations first in the pooled benchmark.
+        blockGen.init(role, blocks, oc::divCeil(blockBits, 8) + 4, cor);
+        blockGen.setPipelineF4Corrections(pipelineShuffleCorrections);
+        compact.init(4 * n, 2 * n, lg(2 * n), cor, true, pipelineShuffleCorrections);
+        medians.init(1, n / block, bits + idBits, bits + idBits, cor, ids,
+            optimized, optimized, optimized);
+#else
         medians.init(1, n / block, bits + idBits, bits + idBits, cor, ids,
             optimized, optimized, optimized);
         blockGen.init(role, blocks, oc::divCeil(blockBits, 8) + 4, cor);
+        blockGen.setPipelineF4Corrections(pipelineShuffleCorrections);
+#endif
         prefix.init(1, blocks, blockBits - (optimized ? bits : 0), cor, 8);
         u64 maskComparisons = 0, leafComparisons = 0;
         if (optimized) mask.init(blocks, crossComparisons(block, bits + 1, maskComparisons), cor);
@@ -222,7 +233,9 @@ namespace secJoin
             + tinyMerge.mN * leafComparisons;
         recover.init(4 * n, selectId(idBits), cor);
         if (!optimized) blockRanks.init(blocks, sumBlockIds(idBits), cor);
-        compact.init(4 * n, 2 * n, lg(2 * n), cor, true);
+#ifndef SECUREJOIN_PAPER_POOL
+        compact.init(4 * n, 2 * n, lg(2 * n), cor, true, pipelineShuffleCorrections);
+#endif
         stats = {
             {"packed_partition", 1, n, block, medians.numRounds() + prefix.numRounds() + rounds(mask),
                 medians.numAnds() + prefix.numAnds() + ands(mask)},

@@ -28,3 +28,17 @@ if(UNIX)
     add_executable(paper_benchmark paper_benchmark.cpp)
     target_link_libraries(paper_benchmark secureJoin)
 endif()
+
+# These targets rebuild the packed Logstar translation unit against the same
+# static library as paper_benchmark, selecting its shuffle-first request order.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    function(add_pooled_benchmark name)
+        add_executable(${name} EXCLUDE_FROM_ALL paper_benchmark.cpp
+            ../secure-join/Sort/PackedLogStar.cpp)
+        target_compile_definitions(${name} PRIVATE SECUREJOIN_PAPER_POOL)
+        target_link_libraries(${name} secureJoin)
+    endfunction()
+    add_pooled_benchmark(paper_benchmark_pool)
+    add_pooled_benchmark(paper_benchmark_pool_qpc)
+    target_compile_definitions(paper_benchmark_pool_qpc PRIVATE SECUREJOIN_PAPER_QPC)
+endif()

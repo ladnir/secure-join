@@ -34,8 +34,8 @@ void AltModPerm_setup_test(const oc::CLP& cmd)
     //for (auto invPerm : { PermOp::Regular,PermOp::Inverse })
     {
 
-        ole0.init(sock[0].fork(), prng0, 0, 1, 1 << 18, cmd.getOr("mock", 1));
-        ole1.init(sock[1].fork(), prng1, 1, 1, 1 << 18, cmd.getOr("mock", 1));
+        ole0.init(sock[0].fork(), prng0, 0, 1, 1 << 18, cmd.getOr("mock", 0));
+        ole1.init(sock[1].fork(), prng1, 1, 1, 1 << 18, cmd.getOr("mock", 0));
 
         AltModPerm0.init(n, rowSize, ole0);
         AltModPerm1.init(n, rowSize, ole1);
@@ -53,6 +53,31 @@ void AltModPerm_setup_test(const oc::CLP& cmd)
         std::get<1>(r).result();
 
         validate(perm0, perm1);
+    }
+}
+
+void AltModComposedPerm_schedule_test()
+{
+    for (bool sessionDefault : { false, true })
+    {
+        auto sockets = coproto::LocalAsyncSocket::makePair();
+        PRNG prng(oc::ZeroBlock);
+        CorGenerator cor;
+        cor.init(sockets[0].fork(), prng, 0, 1, 32768, false);
+        cor.mGenState->mPipelineF4Corrections = sessionDefault;
+
+        AltModComposedPerm pipelined, streaming, inherited;
+        pipelined.init(0, 128, 16, cor);
+        pipelined.setPipelineF4Corrections(true);
+        streaming.init(0, 128, 16, cor);
+        streaming.setPipelineF4Corrections(false);
+        inherited.init(0, 128, 16, cor);
+
+        if (!pipelined.mPermSender.mPrfRecver.mPipelineF4Corrections ||
+            streaming.mPermSender.mPrfRecver.mPipelineF4Corrections ||
+            inherited.mPermSender.mPrfRecver.mPipelineF4Corrections != sessionDefault ||
+            cor.mGenState->mPipelineF4Corrections != sessionDefault)
+            throw RTE_LOC;
     }
 }
 

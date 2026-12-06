@@ -52,6 +52,7 @@ namespace secJoin
         QuickSortPlan plan;
         QuickSortStats stats;
         u64 role=0,batchSize=0,concurrency=0;
+        oc::SdNoiseDistribution noise=CorGenerator::defaultNoise;
         bool started=false,preparing=false,prepared=false,used=false;
         BetaCircuit comparison;
         AltModComposedPerm shuffleGen;
@@ -97,7 +98,7 @@ namespace secJoin
             // Arbitrarily bad pivot trees remain correct. Refill generation is
             // explicitly reported as online work, never hidden as offline.
             pool.clear();CorGenerator cor;
-            cor.init(sock.fork(),*privatePrng,role,concurrency,batchSize,false);
+            cor.init(sock.fork(),*privatePrng,role,concurrency,batchSize,false,noise);
             auto amount=std::max(count,plan.reservedBinaryOle);
             pool=cor.binOleRequest(amount);pool.start();
             co_await sock.flush();
@@ -166,6 +167,7 @@ namespace secJoin
             throw std::invalid_argument("QuickSort requires a real, non-debug CorGenerator");
         auto next=std::make_unique<Impl>();next->plan=p;next->role=cor.partyIdx();
         next->batchSize=cor.mGenState->mBatchSize;next->concurrency=cor.mGenState->mNumConcurrent;
+        next->noise=cor.mGenState->mNoise;
         if(next->batchSize%256)throw std::invalid_argument("QuickSort: correlation batch size must be a multiple of 256");
         if(rows>1)
         {

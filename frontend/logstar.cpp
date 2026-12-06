@@ -32,6 +32,17 @@ namespace
         int party = -1;
         std::string address = "127.0.0.1:12123", pattern = "random", seed = "1";
         bool selfTest = false, help = false, packed = true, plan = false, optimized = true;
+        bool pipelineShuffleCorrections = true;
+
+        PiLogStarOptions protocolOptions() const
+        {
+            return { base, block, packed, optimized, pipelineShuffleCorrections };
+        }
+
+        const char* shuffleSchedule() const
+        {
+            return pipelineShuffleCorrections ? "pipelined" : "streaming";
+        }
     };
 
     const std::array<std::string, 6> patterns = {
@@ -66,6 +77,12 @@ namespace
             else if (option == "--block") o.block = number(value);
             else if (option == "--packed") { if (value != "0" && value != "1") throw std::invalid_argument("--packed must be 0 or 1"); o.packed = value == "1"; }
             else if (option == "--optimized") { if (value != "0" && value != "1") throw std::invalid_argument("--optimized must be 0 or 1"); o.optimized = value == "1"; }
+            else if (option == "--shuffle-schedule")
+            {
+                if (value != "streaming" && value != "pipelined")
+                    throw std::invalid_argument("--shuffle-schedule must be streaming or pipelined");
+                o.pipelineShuffleCorrections = value == "pipelined";
+            }
             else if (option == "--batch-size") o.batchSize = number(value);
             else if (option == "--concurrency") o.concurrency = number(value);
             else if (option == "--party")
@@ -210,6 +227,7 @@ namespace
             << ",\"block_override\":" << o.block << ",\"batch_size\":" << o.batchSize
             << ",\"packed_enabled\":" << (o.packed ? "true" : "false")
             << ",\"optimized\":" << (o.optimized ? "true" : "false")
+            << ",\"shuffle_schedule\":" << quoted(o.shuffleSchedule())
             << ",\"concurrency\":" << o.concurrency << ",\"pattern\":" << quoted(o.pattern)
             << ",\"public_seed\":" << quoted(o.seed) << ",\"padded_n\":" << protocol.paddedSize()
             << ",\"expanded_rows\":" << protocol.expandedSize()
@@ -272,7 +290,7 @@ namespace
         CorGenerator cor[2];
         PiLogStar protocol[2];
         AdditivePerm output[2];
-        PiLogStarOptions params{ o.base, o.block, o.packed, o.optimized };
+        const auto params = o.protocolOptions();
         Measurement m;
         auto wallStart = Clock::now();
         cor[0].init(socks[0].fork(), prng0, 0, o.concurrency, o.batchSize, false);
@@ -316,9 +334,11 @@ namespace
         auto sock = coproto::asioConnect(o.address, o.party == 0);
         // Match public configuration before consuming any protocol correlations.
         const auto pattern = std::find(patterns.begin(), patterns.end(), o.pattern) - patterns.begin();
+        // Bit zero is the existing optimization flag. Streaming therefore retains its original handshake.
+        const u64 flags = static_cast<u64>(o.optimized) | (static_cast<u64>(o.pipelineShuffleCorrections) << 1);
         const std::array<u64, 12> config = { 3, o.n, o.bits, o.base, o.block,
             o.batchSize, o.concurrency, static_cast<u64>(pattern), publicSeed(o.seed), static_cast<u64>(o.packed),
-            static_cast<u64>(o.optimized), static_cast<u64>(o.party) };
+            flags, static_cast<u64>(o.party) };
         std::array<u64, 12> peer{};
         complete(sock.send(coproto::copy(config)), sock.recv(peer));
         peer.back() ^= 1;
@@ -334,7 +354,7 @@ namespace
         Measurement m;
         auto wallStart = Clock::now();
         cor.init(sock.fork(), prng, o.party, o.concurrency, o.batchSize, false);
-        protocol.init(o.n, o.bits, cor, { o.base, o.block, o.packed, o.optimized });
+        protocol.init(o.n, o.bits, cor, o.protocolOptions());
         protocol.preprocess();
         auto offlineStart = Clock::now();
         auto before = count(sock);
@@ -579,11 +599,12 @@ namespace
         CorGenerator cor;
         cor.init(socks[0].fork(), prng, 0, o.concurrency, o.batchSize, false);
         PiLogStar protocol;
-        protocol.init(o.n, o.bits, cor, {o.base, o.block, o.packed, o.optimized});
+        protocol.init(o.n, o.bits, cor, o.protocolOptions());
         const auto& requests = *cor.mGenState;
         std::cout << "{\"type\":\"public_schedule\",\"n\":" << o.n << ",\"key_bits\":" << o.bits
             << ",\"base_case\":" << o.base << ",\"block_override\":" << o.block
             << ",\"optimized\":" << (o.optimized ? "true" : "false")
+            << ",\"shuffle_schedule\":" << quoted(o.shuffleSchedule())
             << ",\"padded_ands\":" << protocol.paddedAnds() << ",\"round_bound\":" << protocol.onlineRoundBound()
             << ",\"expanded_rows\":" << protocol.expandedSize() << ",\"path\":" << quoted(protocol.stages()[0].name);
         // A public wire-payload model, excluding transport/session framing.
@@ -628,6 +649,7 @@ int main(int argc, char** argv)
         {
             std::cout << "Usage: logstar [--n 1024] [--bits 32] [--base 16] [--block 0]\n"
                 "  [--batch-size 262144] [--concurrency 2] [--seed public-seed]\n"
+                "  [--shuffle-schedule pipelined|streaming] (default: pipelined)\n"
                 "  [--pattern random|equal|disjoint|interleaved|max|duplicates]\n"
                 "  [--party 0|1 --address 127.0.0.1:12123] [--packed 0|1] [--optimized 0|1] [--plan] [--self-test]\n\n"
                 "Default: both parties in one process using LocalAsyncSocket.\n"

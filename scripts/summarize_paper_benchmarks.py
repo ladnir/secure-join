@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Validate raw pairs, then generate the paper's figures and complete tables."""
-import argparse, collections, csv, hashlib, json, pathlib, statistics
+import argparse, collections, csv, hashlib, json, math, pathlib, statistics
 from benchmark_root_merge import ceil_root
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -12,25 +12,113 @@ PROFILES=['local','lan','wan'];PNAMES={'local':'Local','lan':'LAN','wan':'WAN'}
 METHODS={'balanced':['logstar','median','batcher','quick'],'cube':['cube','batcher','quick'],'sqrt':['sqrt','batcher','quick']}
 SHAPES={'balanced':'Equal-length','cube':'Cube-root','sqrt':'Square-root'}
 
-def summarize(paths,complete=True,parameters=None,pooled_out=None):
-    records=[json.loads(line) for path in paths for line in path.read_text().splitlines()]
+def text_file_hashes(path):
+    """Byte-exact SHA-256 for this file and its uniform LF/CRLF checkout equivalent."""
+    data = path.read_bytes()
+    hashes = {hashlib.sha256(data).hexdigest()}
+    if b'\r' not in data:
+        alternate = data.replace(b'\n', b'\r\n')
+    elif data.count(b'\r\n') == data.count(b'\r') == data.count(b'\n'):
+        alternate = data.replace(b'\r\n', b'\n')
+    else:
+        # Preserve mixed or lone-CR files exactly.
+        return hashes
+    hashes.add(hashlib.sha256(alternate).hexdigest())
+    return hashes
+
+
+def spin_settings(files, require_spin):
+    """Require one cold-session configuration in all raw files and both TCP parties."""
+    fields = ('correlation_backend', 'noise_mode', 'batch_size', 'cold_session')
+    observed = [[r for r in records if r['type'] in ('environment', 'benchmark', 'round_audit')]
+                for records in files]
+    if not require_spin and not any(
+            key in r for records in observed for r in records for key in ('correlation_backend', 'noise_mode', 'cold_session', 'shuffle_schedule')):
+        return {}
+    environments = [r for records in observed for r in records if r['type'] == 'environment']
+    clocks_and_pools = {(r.get('phase_clock', 'steady_clock'), r.get('network_pool_threads', 0))
+                       for r in environments}
+    if len(clocks_and_pools) != 1:
+        raise ValueError('Cannot combine different endpoint clocks or network worker counts')
+    clock, workers = clocks_and_pools.pop()
+    if type(workers) is not int or (clock, workers) not in {
+            ('steady_clock', 0), ('CLOCK_MONOTONIC_RAW', 0), ('CLOCK_MONOTONIC_RAW', 2)}:
+        raise ValueError('Invalid endpoint clock or worker count')
+    settings = None
+    for records in observed:
+        if not any(r['type'] == 'environment' for r in records):
+            raise ValueError('Missing SPIN environment record in a raw file')
+        for record in records:
+            current = {key: record.get(key) for key in fields}
+            # Prior SPIN records predate selectable scheduling. Their only implementation streamed corrections.
+            current['shuffle_schedule'] = record.get('shuffle_schedule', 'streaming')
+            if current['shuffle_schedule'] not in ('streaming', 'pipelined'):
+                raise ValueError('Unknown SPIN shuffle schedule')
+            batch = current['batch_size']
+            if (current['correlation_backend'] != 'spin' or current['noise_mode'] not in ('stationary', 'regular')
+                    or current['cold_session'] is not True or type(batch) is not int
+                    or not 1024 <= batch <= 1 << 26 or batch % 256):
+                raise ValueError('Expected explicit SPIN backend, noise mode, valid batch size and cold session')
+            if settings is not None and current != settings:
+                raise ValueError('Cannot pool different SPIN correlation settings or shuffle schedules')
+            settings = current
+    if clock == 'CLOCK_MONOTONIC_RAW':
+        settings.update(phase_clock=clock, network_pool_threads=workers)
+    return settings
+
+
+def check_spin_times(record):
+    fields = ('setup_ms', 'generator_init_ms', 'setup_plus_offline_ms', 'offline_ms', 'online_ms')
+    if any(type(record.get(key)) not in (int, float) or not math.isfinite(record[key]) or record[key] < 0
+           for key in fields):
+        raise ValueError('Missing or invalid SPIN phase timing')
+    # The runner rounds each millisecond field separately to three decimal places.
+    if (record['generator_init_ms'] > record['offline_ms']
+            or abs(record['setup_plus_offline_ms'] - record['setup_ms'] - record['offline_ms']) > 0.0015):
+        raise ValueError('Inconsistent cold-session phase timing')
+
+
+def set_measured_rounds(row, audit):
+    # Deterministic circuits have one fresh transcript audit per size. Quicksort
+    # instead counts the actual partition/opening waves in every timed execution.
+    for suffix in ('', '_min', '_max'):
+        row['online_round_bound' + suffix] = row['online_rounds' + suffix]
+        if row['method'] != 'quick':
+            row['online_rounds' + suffix] = audit['online_rounds_measured'] if audit else None
+
+
+def summarize(paths,complete=True,parameters=None,pooled_out=None,require_spin=False):
+    files=[[json.loads(line) for line in path.read_text().splitlines()] for path in paths]
+    settings=spin_settings(files, require_spin)
+    records=[record for file_records in files for record in file_records]
     hashes={r['executable_sha256'] for r in records if r['type'] in ['benchmark','round_audit']}
     if len(hashes)!=1:raise ValueError('Expected exactly one executable hash')
     raw=collections.defaultdict(list);audits={}
     parameters=parameters or ROOT/'docs/benchmarks/paper-2026/parameters.json'
     plans=json.loads(parameters.read_text())
-    paramsha=hashlib.sha256(parameters.read_bytes()).hexdigest()
-    if any(r.get('parameters_sha256')!=paramsha for r in records if r['type']=='environment'):
+    parameter_hashes = text_file_hashes(parameters)
+    if any(r.get('parameters_sha256') not in parameter_hashes for r in records if r['type']=='environment'):
         raise ValueError('Parameter file does not match the recorded experiment')
+    if settings and any(r.get('executable_sha256') not in hashes for r in records if r['type']=='environment'):
+        raise ValueError('SPIN environment and underlying measurements use different executables')
     selected={(s['n'],method):p for s in plans['sizes'] for method,p in s['selected'].items()}
     for r in records:
         if r['type'] in ['benchmark','round_audit']:
             expected_m=r['n'] if r['shape']=='balanced' else ceil_root(r['n'],3 if r['shape']=='cube' else 2)
             if r['shape'] not in METHODS or r['method'] not in METHODS[r['shape']] or r['m']!=expected_m:
                 raise ValueError('Incorrect input shape or protocol')
-            if (r['key_bits']!=32 or r['os_threads']!=1 or r['correlation_concurrency']!=2
-                or r['batch_size']!=1<<20 or r.get('transport_revision')!='separate-streams'):
+            workers = 0 if r['party'] == -1 else settings.get('network_pool_threads', 0)
+            if (r.get('phase_clock', 'steady_clock') != settings.get('phase_clock', 'steady_clock')
+                    or r.get('worker_pool_threads', 0) != workers or r['os_threads'] != 1 + workers):
+                raise ValueError('Unexpected phase clock or worker count for this endpoint')
+            if (r['key_bits']!=32 or r['correlation_concurrency']!=2
+                or (not settings and r['batch_size']!=1<<20) or r.get('transport_revision')!='separate-streams'):
                 raise ValueError('Inconsistent implementation settings')
+            if settings:
+                check_spin_times(r)
+                if (r['profile'] not in PROFILES or (r['party']==-1) != (r['profile']=='local')
+                        or (r['type']=='round_audit' and r['party']!=-1)):
+                    raise ValueError('Invalid transport or endpoint for a SPIN measurement')
         if r['type']=='round_audit':
             if (not r['verified'] or not r['real_crypto'] or r.get('refills',0)
                 or (r.get('peak_sampled_swap_kib',0) and not r.get('audit_paging_allowed',False))
@@ -38,6 +126,8 @@ def summarize(paths,complete=True,parameters=None,pooled_out=None):
                 raise ValueError('Invalid audit')
             if r['online_rounds_measured']>r['online_round_bound']:
                 raise ValueError('Measured online waves exceed the reported dependency bound')
+            if settings and r['method']=='quick' and r['online_rounds_measured']!=r['online_round_bound']:
+                raise ValueError('Quicksort per-execution counter disagrees with audited message waves')
             key=(r['shape'],r['method'],r['n'])
             if key in audits:raise ValueError('Duplicate audit')
             audits[key]=r
@@ -59,6 +149,9 @@ def summarize(paths,complete=True,parameters=None,pooled_out=None):
         sample=dict(repeat=first['repeat'],online_rounds=first['online_round_bound'],
                     setup_seconds=max(r['setup_ms'] for r in rows)/1000,
                     peak_rss_kib=max(r['peak_rss_kib'] for r in rows))
+        if settings:
+            sample['generator_init_seconds']=max(r['generator_init_ms'] for r in rows)/1000
+            sample['setup_plus_offline_seconds']=max(r['setup_plus_offline_ms'] for r in rows)/1000
         for phase in ['offline','online']:
             sample[phase+'_bytes']=sum(r[phase+'_sent_bytes'] for r in rows)
             sample[phase+'_seconds']=max(r[phase+'_ms'] for r in rows)/1000
@@ -74,6 +167,11 @@ def summarize(paths,complete=True,parameters=None,pooled_out=None):
         audit=audits.get((shape,method,n));r['offline_rounds']=audit['offline_rounds'] if audit else None
         r['audit_online_rounds']=audit['online_rounds_measured'] if audit else None
         if method!='quick' and audit and abs(r['online_bytes']-audit['online_sent_bytes'])>64:raise ValueError('Audit byte mismatch')
+        if settings:
+            if method!='quick' and audit and r['online_rounds']!=audit['online_round_bound']:
+                raise ValueError('Timed circuit and round audit disagree on the dependency bound')
+            r.update(settings)
+            set_measured_rounds(r, audit)
         result.append(r)
     if complete:
         expected={(shape,method,1<<e,p) for shape,methods in METHODS.items() for method in methods for e in range(8,21) for p in PROFILES}
@@ -101,6 +199,9 @@ def summarize(paths,complete=True,parameters=None,pooled_out=None):
             cost[field+'_min']=min(values);cost[field+'_max']=max(values)
         audit=audits.get((shape,method,n))
         cost['offline_rounds']=audit['offline_rounds'] if audit else None
+        if settings:
+            cost.update(settings)
+            set_measured_rounds(cost, audit)
         pooled.append(cost)
     if pooled_out is not None:pooled_out.extend(pooled)
     return result
@@ -133,7 +234,11 @@ def load_paper_study(median_manifest=None):
         raise ValueError('Every rerun data and parameter file needs a manifest hash')
     for name, digest in manifest['sha256'].items():
         path = (folder / name).resolve()
-        if folder not in path.parents or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        if folder not in path.parents:
+            raise ValueError('Median revision artifact is outside its study directory: ' + name)
+        hashes = (text_file_hashes(path) if path.suffix in ('.json', '.jsonl') else
+                  {hashlib.sha256(path.read_bytes()).hexdigest()})
+        if digest not in hashes:
             raise ValueError('Median revision artifact hash mismatch: ' + name)
     revised = []; revised_costs = []; records = []; schedules = {}
     original_sizes = {s['n']: s for s in params['sizes']}
@@ -203,6 +308,8 @@ def plots(rows,out,costs,shapes=None):
         fig.savefig(out/(stem+'.png'),dpi=180,bbox_inches='tight');plt.close(fig)
     for shape,methods in METHODS.items():
         if shapes is not None and shape not in shapes:continue
+        measured = any(r.get('correlation_backend') == 'spin' for r in costs)
+        if measured and not any(r['shape']==shape for r in costs):continue
         # These panels are shared by all network settings. Linear, zero-based
         # axes show absolute costs; the ratio panel preserves the small-n view.
         fig,axs=plt.subplots(1,3,figsize=(7.5,2.95))
@@ -210,22 +317,28 @@ def plots(rows,out,costs,shapes=None):
         for method in methods:
             series=sorted((r for r in costs if r['shape']==shape and r['method']==method),key=lambda r:r['n'])
             xs=[r['n'].bit_length()-1 for r in series]
+            baseline_bytes = [baseline[r['n']]['online_bytes'] if r['n'] in baseline else math.nan for r in series]
             vals=[[r['online_bytes']/(1<<20) for r in series],
-                  [baseline[r['n']]['online_bytes']/r['online_bytes'] for r in series],
+                  [r['online_bytes']/b for b,r in zip(baseline_bytes,series)],
                   [r['online_rounds'] for r in series]]
             lows=[[r['online_bytes_min']/(1<<20) for r in series],
-                  [baseline[r['n']]['online_bytes']/r['online_bytes_max'] for r in series],
+                  [r['online_bytes_min']/b for b,r in zip(baseline_bytes,series)],
                   [r['online_rounds_min'] for r in series]]
             highs=[[r['online_bytes_max']/(1<<20) for r in series],
-                   [baseline[r['n']]['online_bytes']/r['online_bytes_min'] for r in series],
+                   [r['online_bytes_max']/b for b,r in zip(baseline_bytes,series)],
                    [r['online_rounds_max'] for r in series]]
             for i,ax in enumerate(axs):
                 ax.plot(xs,vals[i],color=COLORS[method],marker=MARKERS[method],ms=3,lw=1.5,label=NAMES[method])
                 if method=='quick':ax.fill_between(xs,lows[i],highs[i],color=COLORS[method],alpha=.18)
         titles=['Online communication','Relative communication','Online rounds']
-        labels=['MiB (both parties)','Batcher / protocol','Dependency bound']
+        labels=['MiB (both parties)','Protocol / Batcher','Dependency bound']
         for ax,title,label in zip(axs,titles,labels):
             xaxis(ax);ax.set_title(title,fontsize=11);ax.set_ylabel(label);ax.set_ylim(bottom=0)
+        if measured:
+            axs[0].set_yscale('log')
+            axs[0].autoscale(enable=True,axis='y')
+            axs[0].set_ylabel('MiB (both parties; log scale)')
+            axs[2].set_ylabel('Rounds')
         axs[1].axhline(1,color='#52677d',lw=.8,ls=':',zorder=0)
         handles,labels=axs[0].get_legend_handles_labels()
         fig.legend(handles,labels,loc='upper center',ncol=len(methods),frameon=False,bbox_to_anchor=(.5,1.02),fontsize=10)
@@ -299,16 +412,19 @@ def main():
     ap.add_argument('raw',type=pathlib.Path,nargs='*')
     ap.add_argument('--out',type=pathlib.Path,required=True)
     ap.add_argument('--allow-incomplete',action='store_true')
+    ap.add_argument('--spin-study',action='store_true',
+                    help='Require cold-session SPIN records from the supplied raw files; write measured-wave figures and tables to --out')
     ap.add_argument('--paper-study',action='store_true',help='Validate the frozen study plus any activated Median-only revision')
     ap.add_argument('--plot-shapes',help='Regenerate only these comma-separated plot shapes; tables and data remain complete')
     ap.add_argument('--parameters',type=pathlib.Path,default=ROOT/'docs/benchmarks/paper-2026/parameters.json')
     a=ap.parse_args()
     if a.paper_study:
-        if a.raw or a.allow_incomplete:ap.error('--paper-study requires complete recorded datasets and no positional raw files')
+        if a.raw or a.allow_incomplete or a.spin_study:ap.error('--paper-study only reads the complete frozen datasets')
         rows,costs,_,_=load_paper_study()
     else:
         if not a.raw:ap.error('Specify raw records or --paper-study')
-        costs=[];rows=summarize(a.raw,not a.allow_incomplete,a.parameters,pooled_out=costs)
+        costs=[];rows=summarize(a.raw,not a.allow_incomplete,a.parameters,pooled_out=costs,require_spin=a.spin_study)
+    if not rows:ap.error('No timed measurements to summarize')
     shapes=a.plot_shapes.split(',') if a.plot_shapes else None
     if shapes and not set(shapes)<=set(METHODS):ap.error('Unknown plot shape')
     a.out.mkdir(parents=True,exist_ok=True)

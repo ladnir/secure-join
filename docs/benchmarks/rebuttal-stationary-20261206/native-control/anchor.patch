@@ -1,0 +1,126 @@
+--- a/frontend/paper_benchmark.cpp
++++ b/frontend/paper_benchmark.cpp
+@@ -1 +1 @@
+-// Benchmark runner for the paper's six merge protocols.
++// Common single-thread runner for the paper's six merge protocols.
+@@ -16,5 +16 @@
+-#include <ctime>
+-#include <system_error>
+-#ifdef SECUREJOIN_PAPER_QPC
+-#include "docs/benchmarks/post-reboot-20261205/phase-diagnostic/clock_probe.hpp"
+-#endif
++#include <cstdlib>
+@@ -28,19 +23,0 @@
+-// Network endpoints in the stationary study each use two workers and an I/O thread.
+-#ifdef SECUREJOIN_PAPER_POOL
+-constexpr unsigned networkWorkers = 2;
+-#else
+-constexpr unsigned networkWorkers = 0;
+-#endif
+-
+-#if defined(SECUREJOIN_PAPER_POOL) && !defined(SECUREJOIN_PAPER_QPC)
+-struct Clock {
+-    using time_point = std::chrono::time_point<Clock, std::chrono::nanoseconds>;
+-    static time_point now() {
+-        timespec ts{};
+-        if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) != 0)
+-            throw std::system_error(errno, std::generic_category(), "clock_gettime");
+-        return time_point(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
+-    }
+-};
+-constexpr auto phaseClockName = "CLOCK_MONOTONIC_RAW";
+-#else
+@@ -48,10 +24,0 @@
+-constexpr auto phaseClockName = "steady_clock";
+-#endif
+-
+-Clock::time_point phaseTime([[maybe_unused]] const char* name) {
+-#ifdef SECUREJOIN_PAPER_QPC
+-    return phase_probe::paper_time(name);
+-#else
+-    return Clock::now();
+-#endif
+-}
+@@ -64 +30,0 @@
+-    unsigned poolThreads=0;
+@@ -77 +43 @@
+-    std::optional<u64> batchOverride, requestedWorkers;
++    std::optional<u64> batchOverride;
+@@ -86 +51,0 @@
+-        else if(k=="--pool-threads")requestedWorkers=integer(v);
+@@ -101,4 +65,0 @@
+-    const u64 workers = requestedWorkers.value_or(o.party < 0 ? 0 : networkWorkers);
+-    if (workers != 0 && (workers != networkWorkers || o.party < 0))
+-        throw std::invalid_argument("Two workers require a pooled network endpoint");
+-    o.poolThreads = static_cast<unsigned>(workers);
+@@ -165,0 +127,6 @@
++unsigned poolThreads() {
++    const char* setting=std::getenv("LOGSTAR_REAL_POOL");
++    if(setting && std::string(setting)=="2") return 2;
++    if(setting && std::string(setting)=="0") return 0;
++    throw std::invalid_argument("Set LOGSTAR_REAL_POOL to 0 or 2");
++}
+@@ -167 +133,0 @@
+-    const unsigned workers = o.poolThreads;
+@@ -171 +137 @@
+-        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":"<<(1+workers)<<",\"worker_pool_threads\":"<<workers<<",\"phase_clock\":\""<<phaseClockName<<"\""<<",\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
++        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":"<<(1+poolThreads())<<",\"worker_pool_threads\":"<<poolThreads()<<",\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
+@@ -180,4 +146 @@
+-#ifdef SECUREJOIN_PAPER_QPC
+-    phase_probe::report(std::cout);
+-#endif
+-    std::cout<<"}"<<std::endl;
++    phase_probe::report(std::cout);std::cout<<"}"<<std::endl;
+@@ -249,3 +211,0 @@
+-#ifdef SECUREJOIN_PAPER_POOL
+-    cfg.push_back(o.poolThreads);
+-#endif
+@@ -260 +219,0 @@
+-#ifdef SECUREJOIN_PAPER_QPC
+@@ -262 +220,0 @@
+-#endif
+@@ -266,3 +224,4 @@
+-    const auto start=phaseTime("before_generator_init");
+-    if (o.poolThreads) {
+-        pool.create_threads(o.poolThreads);
++    const auto start=phase_probe::paper_time("before_generator_init");
++    const unsigned threads=poolThreads();
++    if(threads) {
++        pool.create_threads(threads);
+@@ -274,2 +233,2 @@
+-    if (o.poolThreads) c.mGenState->mPool=&pool;
+-    const auto circuitStart=phaseTime("after_generator_init");
++    if(threads) c.mGenState->mPool=&pool;
++    const auto circuitStart=phase_probe::paper_time("after_generator_init");
+@@ -277 +236 @@
+-    phase="preprocessing";const auto off=phaseTime("offline_boundary");
++    phase="preprocessing";const auto off=phase_probe::paper_time("offline_boundary");
+@@ -279 +238 @@
+-    if (o.poolThreads) {
++    if(threads) {
+@@ -285 +244 @@
+-    auto offEnd=phaseTime("after_correlation_flush");t.offBytes=sent()-before;
++    auto offEnd=phase_probe::paper_time("after_correlation_flush");t.offBytes=sent()-before;
+@@ -288 +247 @@
+-    phase="online";auto on=phaseTime("online_begin");before=sent();co_await finish(s,p.merge(x,y,out,s,rng));co_await cor.flush();auto end=phaseTime("online_end");t.onBytes=sent()-before;
++    phase="online";auto on=phase_probe::paper_time("online_begin");before=sent();co_await finish(s,p.merge(x,y,out,s,rng));co_await cor.flush();auto end=phase_probe::paper_time("online_end");t.onBytes=sent()-before;
+@@ -298 +257,2 @@
+-            // Keep Asio alive while pooled work can post new I/O callbacks.
++            // The calling thread executes every protocol and I/O callback.
++            // No global coproto context (which starts worker threads) is used.
+--- a/secure-join/Sort/PackedLogStar.cpp
++++ b/secure-join/Sort/PackedLogStar.cpp
+@@ -213,2 +212,0 @@
+-#ifdef SECUREJOIN_PAPER_POOL
+-        // Queue the two permutation correlations first in the pooled benchmark.
+@@ -220,6 +217,0 @@
+-#else
+-        medians.init(1, n / block, bits + idBits, bits + idBits, cor, ids,
+-            optimized, optimized, optimized);
+-        blockGen.init(role, blocks, oc::divCeil(blockBits, 8) + 4, cor);
+-        blockGen.setPipelineF4Corrections(pipelineShuffleCorrections);
+-#endif
+@@ -236,3 +227,0 @@
+-#ifndef SECUREJOIN_PAPER_POOL
+-        compact.init(4 * n, 2 * n, lg(2 * n), cor, true, pipelineShuffleCorrections);
+-#endif

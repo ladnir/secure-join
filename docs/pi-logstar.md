@@ -181,6 +181,11 @@ Reported measurements distinguish:
 
 ## Build and run
 
+On x86 hosts with both AVX2 and VAES, add `-DENABLE_VAES=ON` to the CMake
+configuration below to enable 256-bit AES in libOTe and cryptoTools. This option
+selects instructions at compile time. Run the resulting binary on a CPU with
+both features. A single `paper_benchmark` binary applies the setting to every protocol.
+
 Linux with C++20, CMake, Python, Git, and the usual autotools prerequisites:
 
 ```sh

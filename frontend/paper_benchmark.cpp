@@ -1,4 +1,4 @@
-// Common single-thread runner for the paper's six merge protocols.
+// Benchmark runner for the paper's six merge protocols.
 // Round audits use synchronous message waves, independently of timed TCP runs.
 #include "secure-join/Sort/PiLogStar.h"
 #include "secure-join/Sort/PiMedian.h"
@@ -11,17 +11,57 @@
 #include "macoro/when_all.h"
 #include <algorithm>
 #include <chrono>
+#include "macoro/start_on.h"
+#include "macoro/thread_pool.h"
+#include <ctime>
+#include <system_error>
+#ifdef SECUREJOIN_PAPER_QPC
+#include "docs/benchmarks/post-reboot-20261205/phase-diagnostic/clock_probe.hpp"
+#endif
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <sys/resource.h>
 
 using namespace secJoin;
+// Network endpoints in the stationary study each use two workers and an I/O thread.
+#ifdef SECUREJOIN_PAPER_POOL
+constexpr unsigned networkWorkers = 2;
+#else
+constexpr unsigned networkWorkers = 0;
+#endif
+
+#if defined(SECUREJOIN_PAPER_POOL) && !defined(SECUREJOIN_PAPER_QPC)
+struct Clock {
+    using time_point = std::chrono::time_point<Clock, std::chrono::nanoseconds>;
+    static time_point now() {
+        timespec ts{};
+        if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) != 0)
+            throw std::system_error(errno, std::generic_category(), "clock_gettime");
+        return time_point(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
+    }
+};
+constexpr auto phaseClockName = "CLOCK_MONOTONIC_RAW";
+#else
 using Clock = std::chrono::steady_clock;
+constexpr auto phaseClockName = "steady_clock";
+#endif
+
+Clock::time_point phaseTime([[maybe_unused]] const char* name) {
+#ifdef SECUREJOIN_PAPER_QPC
+    return phase_probe::paper_time(name);
+#else
+    return Clock::now();
+#endif
+}
 struct Options {
     std::string method="logstar", address="127.0.0.1:12123", leaf="batcher", pattern="random";
-    u64 m=256,n=256,bits=32,block=4,base=16,depth=2,batch=1<<20,concurrency=2,seed=1,terminal=8,pivots=1,reserve=0;
+    u64 m=256,n=256,bits=32,block=4,base=16,depth=2,batch=0,concurrency=2,seed=1,terminal=8,pivots=1,reserve=0;
+    oc::SdNoiseDistribution noise=CorGenerator::defaultNoise;
+    std::string shuffleSchedule="streaming";
     std::vector<u64> children,cubes;
+    unsigned poolThreads=0;
     int party=-1; bool audit=false;
 };
 u64 integer(const std::string& v) {
@@ -34,6 +74,7 @@ std::vector<u64> numbers(const std::string& v) {
 }
 Options parse(int argc,char** argv) {
     Options o;
+    std::optional<u64> batchOverride, requestedWorkers;
     for(int i=1;i<argc;++i) {
         std::string k=argv[i]; if(k=="--audit-rounds"){o.audit=true;continue;}
         if(i+1==argc)throw std::invalid_argument("Missing argument");
@@ -42,11 +83,26 @@ Options parse(int argc,char** argv) {
         else if(k=="--m")o.m=integer(v);else if(k=="--n")o.n=integer(v);else if(k=="--bits")o.bits=integer(v);
         else if(k=="--block")o.block=integer(v);else if(k=="--base-case")o.base=integer(v);else if(k=="--max-depth")o.depth=integer(v);
         else if(k=="--children")o.children=numbers(v);else if(k=="--cube-blocks")o.cubes=numbers(v);
-        else if(k=="--batch-size")o.batch=integer(v);else if(k=="--concurrency")o.concurrency=integer(v);else if(k=="--seed")o.seed=integer(v);
+        else if(k=="--pool-threads")requestedWorkers=integer(v);
+        else if(k=="--noise") {
+            if(v=="stationary")o.noise=oc::SdNoiseDistribution::Stationary;
+            else if(v=="regular")o.noise=oc::SdNoiseDistribution::Regular;
+            else throw std::invalid_argument("Noise must be stationary or regular");
+        }
+        else if(k=="--shuffle-schedule") {
+            if(v!="streaming" && v!="pipelined")throw std::invalid_argument("Shuffle schedule must be streaming or pipelined");
+            o.shuffleSchedule=v;
+        }
+        else if(k=="--batch-size")batchOverride=integer(v);else if(k=="--concurrency")o.concurrency=integer(v);else if(k=="--seed")o.seed=integer(v);
         else if(k=="--terminal")o.terminal=integer(v);else if(k=="--pivots")o.pivots=integer(v);else if(k=="--reserve")o.reserve=integer(v);
         else if(k=="--party"){if(v!="0"&&v!="1")throw std::invalid_argument("Party must be 0/1");o.party=integer(v);}
         else throw std::invalid_argument("Unknown option: "+k);
     }
+    const u64 workers = requestedWorkers.value_or(o.party < 0 ? 0 : networkWorkers);
+    if (workers != 0 && (workers != networkWorkers || o.party < 0))
+        throw std::invalid_argument("Two workers require a pooled network endpoint");
+    o.poolThreads = static_cast<unsigned>(workers);
+    o.batch=batchOverride.value_or(CorGenerator::defaultBatchSize(o.noise));
     if(!o.m||o.m>o.n||o.n>(1ull<<24)||o.bits<1||o.bits>64||o.batch<1024||o.batch>(1ull<<26)||o.batch%256||!o.concurrency)
         throw std::invalid_argument("Invalid dimensions or correlation configuration");
     if(o.audit&&o.party!=-1)throw std::invalid_argument("Round audits run locally");
@@ -57,15 +113,22 @@ struct Protocol {
     std::unique_ptr<PiLogStar> logstar;std::unique_ptr<PiMedian> median;
     std::unique_ptr<RootMerge> root;std::unique_ptr<QuickSort> quick;
     void init(const Options& o,CorGenerator& c) {
-        if(o.method=="logstar") {if(o.m!=o.n)throw std::invalid_argument("Equal lengths required");logstar=std::make_unique<PiLogStar>();logstar->init(o.n,o.bits,c,{o.block,o.block,true,true});logstar->preprocess();}
+        c.mGenState->mPipelineF4Corrections = (o.shuffleSchedule == "pipelined");
+        if(o.method=="logstar") {if(o.m!=o.n)throw std::invalid_argument("Equal lengths required");logstar=std::make_unique<PiLogStar>();logstar->init(o.n,o.bits,c,{o.block,o.block,true,true,o.shuffleSchedule == "pipelined"});}
         else if(o.method=="median") {if(o.m!=o.n)throw std::invalid_argument("Equal lengths required");median=std::make_unique<PiMedian>();PiMedianOptions p;
             p.baseCase=o.base;p.maxDepth=o.depth;p.childSizes=o.children;p.cubeBlocks=o.cubes;
             if(o.leaf!="batcher"&&o.leaf!="allpairs")throw std::invalid_argument("Unknown leaf");
-            p.leaf=o.leaf=="allpairs"?PiMedianLeaf::AllPairs:PiMedianLeaf::Batcher;median->init(o.n,o.bits,c,p);median->preprocess();}
-        else if(o.method=="quick") {quick=std::make_unique<QuickSort>();quick->init(o.m+o.n,o.bits,c,{o.terminal,o.reserve,o.pivots});quick->preprocess();}
+            p.leaf=o.leaf=="allpairs"?PiMedianLeaf::AllPairs:PiMedianLeaf::Batcher;median->init(o.n,o.bits,c,p);}
+        else if(o.method=="quick") {quick=std::make_unique<QuickSort>();quick->init(o.m+o.n,o.bits,c,{o.terminal,o.reserve,o.pivots});}
         else {if(o.method!="cube"&&o.method!="sqrt"&&o.method!="batcher")throw std::invalid_argument("Unknown method");
             root=std::make_unique<RootMerge>(o.method=="cube"?RootMergeKind::CubeRoot:o.method=="sqrt"?RootMergeKind::SquareRoot:RootMergeKind::Batcher);
-            root->init(o.m,o.n,o.bits,c,o.method=="batcher"?0:o.block);root->preprocess();}
+            root->init(o.m,o.n,o.bits,c,o.method=="batcher"?0:o.block);}
+    }
+    void startRequests() {
+        if(logstar)logstar->preprocess();
+        else if(median)median->preprocess();
+        else if(root)root->preprocess();
+        else quick->preprocess();
     }
     macoro::task<> prepare(coproto::Socket& s,PRNG& p) {
         if(logstar)co_await logstar->prepare(s,p);else if(median)co_await median->prepare(s,p);
@@ -99,17 +162,24 @@ template<class... T>macoro::task<> finish(coproto::Socket& s,T... ts) {
     auto r=co_await macoro::when_all_ready(checked(std::move(ts))...);std::apply([](auto&... q){(q.result(),...);},r);co_await s.flush();
 }
 double ms(Clock::time_point a,Clock::time_point b){return std::chrono::duration<double,std::milli>(b-a).count();}
-struct Measurement {double setup=0,offline=0,online=0;u64 offBytes=0,onBytes=0,offRounds=0,onRounds=0;};
+struct Measurement {double setup=0,generatorInit=0,offline=0,online=0;u64 offBytes=0,onBytes=0,offRounds=0,onRounds=0;};
 void report(const Options& o,const Protocol& p,const Measurement& t) {
+    const unsigned workers = o.poolThreads;
     rusage r{};getrusage(RUSAGE_SELF,&r);
     std::cout<<std::fixed<<std::setprecision(3)<<"{\"type\":\""<<(o.audit?"round_audit":"benchmark")<<"\",\"method\":\""<<o.method
         <<"\",\"m\":"<<o.m<<",\"n\":"<<o.n<<",\"key_bits\":"<<o.bits<<",\"party\":"<<o.party
-        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":1,\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
+        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":"<<(1+workers)<<",\"worker_pool_threads\":"<<workers<<",\"phase_clock\":\""<<phaseClockName<<"\""<<",\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
+        <<",\"correlation_backend\":\"spin\",\"noise_mode\":\"" << (o.noise==oc::SdNoiseDistribution::Stationary?"stationary":"regular")
+        <<"\",\"shuffle_schedule\":\""<<o.shuffleSchedule
+        <<"\",\"cold_session\":true,\"generator_init_ms\":"<<t.generatorInit<<",\"setup_plus_offline_ms\":"<<(t.setup+t.offline)
         <<",\"correlation_concurrency\":"<<o.concurrency<<",\"setup_ms\":"<<t.setup<<",\"offline_ms\":"<<t.offline<<",\"online_ms\":"<<t.online
         <<",\"offline_sent_bytes\":"<<t.offBytes<<",\"online_sent_bytes\":"<<t.onBytes<<",\"peak_rss_kib\":"<<r.ru_maxrss
         <<",\"online_round_bound\":"<<p.rounds()<<",\"padded_ands\":"<<p.ands();
     if(o.audit)std::cout<<",\"offline_rounds\":"<<t.offRounds<<",\"online_rounds_measured\":"<<t.onRounds;
     if(p.quick)std::cout<<",\"refills\":"<<p.quick->stats().refills<<",\"comparisons\":"<<p.quick->stats().comparisons;
+#ifdef SECUREJOIN_PAPER_QPC
+    phase_probe::report(std::cout);
+#endif
     std::cout<<"}"<<std::endl;
 }
 // All four outbound vectors are captured before any is delivered. Every wave
@@ -139,10 +209,16 @@ template<class S>void local(const Options& o,S sockets,S corSockets) {
     prng[0].get(x[1].data(),x[1].size());prng[0].get(y[1].data(),y[1].size());x[1].trim();y[1].trim();
     for(u64 i=0;i<x[0].size();++i)x[0](i)^=x[1](i);
     for(u64 i=0;i<y[0].size();++i)y[0](i)^=y[1](i);
-    CorGenerator c[2];Protocol p[2];AdditivePerm out[2];Measurement t;auto start=Clock::now();
-    for(int i=0;i<2;++i){c[i].init(corSockets[i].fork(),prng[i],i,o.concurrency,o.batch,false);p[i].init(o,c[i]);}
+    CorGenerator c[2];Protocol p[2];AdditivePerm out[2];Measurement t;
     auto sent=[&]{return sockets[0].bytesSent()+sockets[1].bytesSent()+corSockets[0].bytesSent()+corSockets[1].bytesSent();};
-    auto off=Clock::now();u64 before=sent();
+    const u64 before=sent();
+    const auto start=Clock::now();
+    for(int i=0;i<2;++i)c[i].init(corSockets[i].fork(),prng[i],i,o.concurrency,o.batch,false,o.noise);
+    const auto circuitStart=Clock::now();
+    for(int i=0;i<2;++i)p[i].init(o,c[i]);
+    const auto off=Clock::now();
+    for(auto& protocol:p)protocol.startRequests();
+    // Fresh SPIN banks are constructed by CorGenerator::start inside the offline clock.
     auto prepare=macoro::when_all_ready(checked(c[0].start()),checked(c[1].start()),checked(p[0].prepare(sockets[0],prng[0])),checked(p[1].prepare(sockets[1],prng[1])));
     if constexpr(std::is_same_v<S,std::array<coproto::BufferingSocket,2>>)t.offRounds=auditDrive(sockets,corSockets,std::move(prepare));
     else {auto r=macoro::sync_wait(std::move(prepare));std::apply([](auto&... q){(q.result(),...);},r);}
@@ -152,7 +228,7 @@ template<class S>void local(const Options& o,S sockets,S corSockets) {
     if constexpr(std::is_same_v<S,std::array<coproto::BufferingSocket,2>>)t.onRounds=auditDrive(sockets,corSockets,std::move(merge));
     else {auto r=macoro::sync_wait(std::move(merge));std::get<0>(r).result();std::get<1>(r).result();}
     {auto r=macoro::sync_wait(macoro::when_all_ready(sockets[0].flush(),sockets[1].flush(),corSockets[0].flush(),corSockets[1].flush()));std::apply([](auto&... q){(q.result(),...);},r);}
-    auto end=Clock::now();t.setup=ms(start,off);t.offline=ms(off,on);t.online=ms(on,end);t.offBytes=prepared-before;t.onBytes=sent()-prepared;
+    auto end=Clock::now();t.setup=ms(circuitStart,off);t.generatorInit=ms(start,circuitStart);t.offline=t.generatorInit+ms(off,on);t.online=ms(on,end);t.offBytes=prepared-before;t.onBytes=sent()-prepared;
     verify(out[0],out[1],d);report(o,p[0],t);
 }
 macoro::task<coproto::Socket> connect(const Options& o,boost::asio::io_context& io,u64 offset) {
@@ -162,32 +238,55 @@ macoro::task<coproto::Socket> connect(const Options& o,boost::asio::io_context& 
     if(o.party==0)co_return co_await coproto::AsioAcceptor(address,io,1);
     else co_return co_await coproto::AsioConnect(address,io);
 }
-macoro::task<> network(const Options& o,boost::asio::io_context& io,const char*& phase) {
+macoro::task<> network(const Options& o,boost::asio::io_context& io,const char*& phase,macoro::thread_pool& pool) {
     // All connections share the same tc-shaped interface and one io_context.
     // Separate streams prevent a not-yet-posted protocol receive from blocking
     // correlation messages needed to reach that receive. Harness control is
     // also isolated, so it cannot block either measured data stream.
     phase="connect";auto control=co_await connect(o,io,0);
     auto s=co_await connect(o,io,1);auto cor=co_await connect(o,io,2);
-    std::vector<u64> cfg={o.m,o.n,o.bits,o.block,o.base,o.depth,o.batch,o.concurrency,o.seed,o.terminal,o.pivots,o.reserve};
+    std::vector<u64> cfg={o.m,o.n,o.bits,o.block,o.base,o.depth,o.batch,o.concurrency,o.seed,o.terminal,o.pivots,o.reserve,static_cast<u64>(o.noise)};
+#ifdef SECUREJOIN_PAPER_POOL
+    cfg.push_back(o.poolThreads);
+#endif
     for(auto v:o.children)cfg.push_back(v);
     cfg.push_back(~u64(0));
     for(auto v:o.cubes)cfg.push_back(v);
-    for(auto ch:o.method+"/"+o.leaf+"/"+o.pattern)cfg.push_back(static_cast<unsigned char>(ch));
+    for(auto ch:o.method+"/"+o.leaf+"/"+o.pattern+"/"+o.shuffleSchedule)cfg.push_back(static_cast<unsigned char>(ch));
     std::vector<u64> peer(cfg.size());u64 length=cfg.size(),otherLength=0;
     co_await finish(control,control.send(coproto::copy(length)),control.recv(otherLength));if(length!=otherLength)throw std::runtime_error("Configuration length mismatch");
     co_await finish(control,control.send(coproto::copy(cfg)),control.recv(peer));if(cfg!=peer)throw std::runtime_error("Configuration mismatch");
     auto d=data(o);BinMatrix x(o.m,o.bits),y(o.n,o.bits);if(o.party==0)x=d.x;else y=d.y;
-    PRNG rng(oc::sysRandomSeed());CorGenerator c;Protocol p;AdditivePerm out,other;Measurement t;auto start=Clock::now();
-    c.init(cor.fork(),rng,o.party,o.concurrency,o.batch,false);p.init(o,c);
+#ifdef SECUREJOIN_PAPER_QPC
+    phase_probe::bind(s,cor,o.party);
+#endif
+    PRNG rng(oc::sysRandomSeed());CorGenerator c;Protocol p;AdditivePerm out,other;Measurement t;
     auto sent=[&]{return s.bytesSent()+cor.bytesSent();};
-    phase="preprocessing";auto off=Clock::now();u64 before=sent();
-    co_await finish(s,c.start(),p.prepare(s,rng));co_await cor.flush();
-    auto offEnd=Clock::now();t.offBytes=sent()-before;
+    u64 before=sent();
+    const auto start=phaseTime("before_generator_init");
+    if (o.poolThreads) {
+        pool.create_threads(o.poolThreads);
+        control.setExecutor(pool);
+        s.setExecutor(pool);
+        cor.setExecutor(pool);
+    }
+    c.init(cor.fork(),rng,o.party,o.concurrency,o.batch,false,o.noise);
+    if (o.poolThreads) c.mGenState->mPool=&pool;
+    const auto circuitStart=phaseTime("after_generator_init");
+    p.init(o,c);
+    phase="preprocessing";const auto off=phaseTime("offline_boundary");
+    p.startRequests();
+    if (o.poolThreads) {
+        co_await finish(s,c.start() | macoro::start_on(pool),p.prepare(s,rng) | macoro::start_on(pool));
+    } else {
+        co_await finish(s,c.start(),p.prepare(s,rng));
+    }
+    co_await cor.flush();
+    auto offEnd=phaseTime("after_correlation_flush");t.offBytes=sent()-before;
     phase="offline barrier";u64 barrier=1,peerBarrier=0;
     co_await finish(control,control.send(coproto::copy(barrier)),control.recv(peerBarrier));if(peerBarrier!=barrier)throw std::runtime_error("Barrier mismatch");
-    phase="online";auto on=Clock::now();before=sent();co_await finish(s,p.merge(x,y,out,s,rng));co_await cor.flush();auto end=Clock::now();t.onBytes=sent()-before;
-    t.setup=ms(start,off);t.offline=ms(off,offEnd);t.online=ms(on,end);
+    phase="online";auto on=phaseTime("online_begin");before=sent();co_await finish(s,p.merge(x,y,out,s,rng));co_await cor.flush();auto end=phaseTime("online_end");t.onBytes=sent()-before;
+    t.setup=ms(circuitStart,off);t.generatorInit=ms(start,circuitStart);t.offline=t.generatorInit+ms(off,offEnd);t.online=ms(on,end);
     phase="verification";barrier=2;co_await finish(control,control.send(coproto::copy(barrier)),control.recv(peerBarrier));if(peerBarrier!=barrier)throw std::runtime_error("Barrier mismatch");
     other.mShare.resize(out.size());co_await finish(control,control.send(coproto::copy(out.mShare)),control.recv(other.mShare));verify(out,other,d);report(o,p,t);phase="complete";
 }
@@ -196,11 +295,19 @@ int main(int argc,char** argv) {
         auto o=parse(argc,argv);
         if(o.party<0) {if(o.audit)local(o,std::array<coproto::BufferingSocket,2>{},std::array<coproto::BufferingSocket,2>{});else local(o,coproto::LocalAsyncSocket::makePair(),coproto::LocalAsyncSocket::makePair());}
         else {
-            // The calling thread executes every protocol and I/O callback.
-            // No global coproto context (which starts worker threads) is used.
-            boost::asio::io_context io;const char* phase="startup";auto running=macoro::make_blocking(network(o,io,phase));
+            // Keep Asio alive while pooled work can post new I/O callbacks.
+            boost::asio::io_context io;
+            auto ioWork=boost::asio::make_work_guard(io);
+            macoro::thread_pool pool;
+            auto poolWork=pool.make_work();
+            const char* phase="startup";
+            auto run=[&]() -> macoro::task<> {
+                try { co_await network(o,io,phase,pool); }
+                catch(...) { ioWork.reset(); throw; }
+                ioWork.reset();
+            };
+            auto running=macoro::make_blocking(run());
             io.run();
-            if(!running.m_handle.promise().m_is_set){std::cerr<<"I/O stalled during "<<phase<<std::endl;std::_Exit(2);}
             running.get();
         }
         return 0;
