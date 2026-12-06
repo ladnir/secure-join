@@ -41,6 +41,24 @@ sudo python3 scripts/run_paper_benchmarks.py --exe "$work/build/frontend/paper_b
   --noise regular --batch-size 1048576 --shuffle-schedule pipelined --out "$work/regular-measurements.jsonl"
 ```
 
+## Published measurements
+
+The [cell summaries](results/all-results.csv) contain all 390 timing cells. The [protocol costs](results/protocol-costs.csv) give the bytes and rounds for all 130 protocol and size combinations. At 1,048,576 keys per list the fresh grid used one trial per protocol on each link.
+
+| Link | Protocol | Preprocessing (s) | Online (s) | Total (s) |
+| --- | --- | ---: | ---: | ---: |
+| LAN | Logstar | 60.445 | 5.159 | 65.604 |
+| LAN | Batcher | 67.823 | 7.961 | 75.783 |
+| WAN | Logstar | 135.178 | 39.346 | 174.524 |
+| WAN | Batcher | 68.541 | 75.278 | 143.819 |
+
+The [raw endpoint measurements](results/measurements.jsonl) and [trial clock checks](results/clock-checks.jsonl) use matching trial identifiers. The [manifest](results/manifest.json) records the executable, parameter and result checksums, measured link properties, and endpoint paging observations. To regenerate both CSVs from the posted measurements, run the following from the repository root.
+
+```bash
+python3 docs/benchmarks/rebuttal-stationary-20261206/grid.py --aggregate \
+  --out docs/benchmarks/rebuttal-stationary-20261206/results
+```
+
 ## Original million-key WAN control
 
 The following reads the four archived endpoint observations and their independently bracketed phase boundaries. It checks each run identity, settings, phase markers, host power and the agreement of Linux raw time with the native Windows intervals.

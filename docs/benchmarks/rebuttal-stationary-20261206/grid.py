@@ -75,7 +75,7 @@ def aggregate(out):
         path = out/(name + ".csv")
         tmp = path.with_suffix(".temporary")
         with tmp.open("w", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
         tmp.replace(path)
