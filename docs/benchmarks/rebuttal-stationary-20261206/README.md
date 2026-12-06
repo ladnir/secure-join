@@ -4,15 +4,16 @@ The timed TCP parties run one Asio I/O thread and two worker threads each. Local
 
 ## Build from a clean checkout
 
-Use a Linux x86-64 host with AVX2 and VAES, a C++20 compiler, CMake, Git, Make, the usual Boost and libsodium build prerequisites, and Python 3.11 or later. The calibrated paper grid additionally uses WSL2 Windows interoperability, iproute2, ping and iperf3. Run the following in Bash from the Secure Join repository root. The build obtains libOTe at `1acd63e345d638aaebfabff0885dc269c8733873`, which pins SPIN at `79d45b7feeabe4d9a8a0df3e6613665ed17fc8cf`. Both peers use real correlations.
+Use a Linux x86-64 host with AVX2 and VAES, a C++20 compiler, CMake, Git, Make, the usual Boost and libsodium build prerequisites, and Python 3.11 or later. The calibrated paper grid additionally uses WSL2 Windows interoperability, iproute2, ping and ethtool. Run the following in Bash from the Secure Join repository root. The build obtains libOTe at `1acd63e345d638aaebfabff0885dc269c8733873`, which pins SPIN at `79d45b7feeabe4d9a8a0df3e6613665ed17fc8cf`. Both peers use real correlations.
 
 ```bash
 study=docs/benchmarks/rebuttal-stationary-20261206
 work=$(mktemp -d)
+mkdir -p "$work/deps" "$work/install"
 cmake -S . -B "$work/build" -G 'Unix Makefiles' -DCMAKE_BUILD_TYPE=Release \
   -DFETCH_AUTO=ON -DFETCH_LIBOTE=ON -DFETCH_SPIN=ON -DFETCH_SODIUM=ON \
   -DSECUREJOIN_ENABLE_BOOST=ON -DENABLE_VAES=ON \
-  -DSECUREJOIN_THIRDPARTY_CLONE_DIR="$work/deps" -DSECUREJOIN_THIRDPARTY_DIR="$work/install"
+  -DSECUREJOIN_THIRDPARTY_CLONE_DIR="$work/deps" -DSECUREJOIN_THIRDPARTY_DIR="$work/install" -DCMAKE_INSTALL_PREFIX="$work/install"
 cmake --build "$work/build" --parallel 4 --target paper_benchmark_pool
 exe="$work/build/frontend/paper_benchmark_pool"
 digest=$(sha256sum "$exe" | cut -d' ' -f1)
@@ -30,6 +31,14 @@ On a Linux host without Windows interoperability, the same six-protocol implemen
 sudo python3 scripts/run_paper_benchmarks.py --exe "$exe" --noise stationary \
   --batch-size 1048576 --shuffle-schedule pipelined --network-pool-threads 2 \
   --out "$work/linux-measurements.jsonl"
+```
+
+The same dependency pins support the regular-noise control. Build the ordinary target and run the same public schedules in fresh sessions with its single-thread endpoint and send-ahead shuffle corrections.
+
+```bash
+cmake --build "$work/build" --parallel 4 --target paper_benchmark
+sudo python3 scripts/run_paper_benchmarks.py --exe "$work/build/frontend/paper_benchmark" \
+  --noise regular --batch-size 1048576 --shuffle-schedule pipelined --out "$work/regular-measurements.jsonl"
 ```
 
 ## Original million-key WAN control

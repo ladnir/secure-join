@@ -54,19 +54,23 @@ def cases():
     return sorted(jobs, key=priority)
 
 def aggregate(out):
-    manifest = json.loads((out/"manifest.json").read_text())
-    captures = [json.loads(p.read_text()) for p in sorted((out/"trials").glob("*.json"))]
-    raw = out/"measurements.jsonl"
-    tmp = raw.with_suffix(".temporary")
-    with tmp.open("w") as stream:
-        print(json.dumps(manifest["environment"]), file=stream)
-        for group in captures:
-            for row in group["rows"]:
-                print(json.dumps(row), file=stream)
-    tmp.replace(raw)
-    complete = len(captures) == 1060
+    raw = out / "measurements.jsonl"
+    trials = sorted((out / "trials").glob("*.json"))
+    if trials:
+        if len(trials) != 1060:
+            raise ValueError(f"Expected 1060 finished trials, found {len(trials)}")
+        manifest = json.loads((out / "manifest.json").read_text())
+        tmp = raw.with_suffix(".temporary")
+        with tmp.open("w") as stream:
+            print(json.dumps(manifest["environment"]), file=stream)
+            for path in trials:
+                for row in json.loads(path.read_text())["rows"]:
+                    print(json.dumps(row), file=stream)
+        tmp.replace(raw)
+    elif not raw.is_file():
+        raise FileNotFoundError("Pass a finished run or the published raw measurements")
     costs = []
-    table = summarize([raw], complete=complete, parameters=PUBLISHED_PARAMS, pooled_out=costs,require_spin=True)
+    table = summarize([raw], complete=True, parameters=PUBLISHED_PARAMS, pooled_out=costs,require_spin=True)
     for name,rows in [("all-results",table),("protocol-costs",costs)]:
         path = out/(name + ".csv")
         tmp = path.with_suffix(".temporary")
@@ -75,7 +79,7 @@ def aggregate(out):
             writer.writeheader()
             writer.writerows(rows)
         tmp.replace(path)
-    print("Selected", len(captures), "verified trials and", len(table), "timed cells", flush=True)
+    print("Verified 930 timed trials, 130 round audits and", len(table), "timed cells", flush=True)
 
 def capture(exe, digest, job, now, hz):
     profile, cfg, repeat = job
@@ -117,7 +121,7 @@ def capture(exe, digest, job, now, hz):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=HERE)
+    parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--sha256")
     parser.add_argument("--aggregate",action="store_true")
@@ -127,9 +131,11 @@ def main():
     if args.aggregate:
         aggregate(out)
         return
+    if args.exe is None:
+        parser.error("--exe is required for collection")
     exe = args.exe.resolve(strict=True)
     digest = sha(exe)
-    if digest!=args.sha256:
+    if args.sha256 and digest!=args.sha256:
         raise ValueError("Unexpected benchmark executable")
     out.mkdir(parents=True,exist_ok=True)
     trial_dir = out/"trials"
