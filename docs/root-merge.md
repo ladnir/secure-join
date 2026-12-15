@@ -1,11 +1,9 @@
 # CubeRootMerge and SquareRootMerge
 
-The current code is **implementation version 4**, with additional communication
-and depth optimizations. The committed benchmark tables, plots, and paper still
-describe version 1. They have not been rerun or regenerated. See
-`root-merge-optimizations-v4.md` for the latest focused checks and differences;
-`root-merge-optimizations-v3.md` and `root-merge-optimizations.md` record the
-preceding checkpoints.
+The [stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md)
+cover both asymmetric protocols. The original root-merge tables below describe
+version 1. The [version 4 notes](root-merge-optimizations-v4.md) document
+subsequent communication and depth optimizations.
 
 `secure-join/Sort/RootMerge.h` exposes `CubeRootMerge`, `SquareRootMerge`, and
 `BatcherUnequalMerge`. These merge two sorted, unsigned XOR-shared lists of

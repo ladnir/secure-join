@@ -11,10 +11,9 @@ its correctness suite also exercises 65-, 127- and 256-bit keys. Non-power-of-tw
 lengths are padded with an explicit infinity bit, leaving the entire unsigned
 key domain available. `n` always means **the length of each input list**.
 
-This is implementation work with correctness and development checks only.
-No formal scaling benchmarks, network-emulation experiments, paper tables,
-or paper plots have been produced or updated for Pi-median. Public cost plans
-are calculated schedules, not runtime measurements.
+See the [stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md)
+for measured Pi-median timings, communication and rounds. The public planner
+reports a calculated schedule without executing the protocol.
 
 ## Relationship to the paper
 
@@ -297,7 +296,7 @@ cases; the independent plaintext oracle passed 64,008 protocol cases and
 The focused checker passed 22 large public schedules (odd-even and bitonic for
 each requested size), six small local/TCP executions, parameter/backend
 mismatch rejection, and selection/accounting checks. An eighteen-candidate
-public-only planner smoke check also completed. No formal benchmarks were run.
+public-only planner smoke check also completed.
 
 The target is two-party semi-honest execution on sorted inputs, matching the
 repository. Mock/debug correlations and reuse of a consumed instance are

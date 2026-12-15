@@ -3,7 +3,8 @@
 `Sort/QuickSort.{h,cpp}` implements the manuscript's shuffle-then-sort baseline
 with real two-party semi-honest cryptography. It returns the same XOR-shared
 **gather permutation** as the merge implementations, including stable ties.
-Formal paper benchmarks have not been run.
+The [stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md)
+compare shuffled quicksort with the four merge protocols and Batcher.
 
 The construction follows Protocol 1 and Sections 3.2–3.3 of
 [Hamada et al., *Practically Efficient Multi-party Sorting Protocols from

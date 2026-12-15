@@ -16,9 +16,10 @@ keys; all meaningful key bits are little-endian within each `BinMatrix` row.
 The output uses the existing `AdditivePerm` type, which despite its name contains
 XOR shares of `u32` indices, not arithmetic shares.
 
-See [optimized measurements](packed-results.md) for the complete size sweep,
-parameter selection, Batcher comparisons, and emulated LAN/WAN experiments.
-The [earlier measurements](logstar-results.md) remain archived separately.
+For the current six-protocol comparison, see the
+[stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md).
+The [packed measurements](packed-results.md) and
+[earlier measurements](logstar-results.md) document prior implementations.
 
 ## Optimized concrete path
 
@@ -26,8 +27,8 @@ The current default also enables the size-independent improvements documented
 in [the development audit](logstar-optimization-audit.md): comparison reuse,
 omitted predecessor minima, local rank construction, and common comparator and
 network improvements for both Pi-logstar and Batcher. `--optimized 0` restores
-the archived circuit schedules. The existing paper measurements below describe
-that earlier implementation; they have not been regenerated for this follow-up.
+the archived circuit schedules. Use the stationary SPIN results above for
+measurements with the updated dependencies.
 
 For unpadded power-of-two inputs with one partition and block size at most 16,
 the default `packed` option uses compressed block IDs, a hybrid prefix, batched
@@ -35,9 +36,12 @@ all-pairs base merges, direct global ranks, and stable shuffled extraction.
 See [the complete optimization and security argument](packed-logstar.md).
 Set `--packed 0` to run the general construction below. `--plan` prints public
 circuit counts without claiming an executed or verified benchmark.
-The per-size evaluator considers blocks 2, 4, 8, and 16 independently; the
-32-bit online-byte objective selects block 4 throughout 2^10--2^20.
-Run that measured configuration with `--base 4 --block 4 --batch-size 1048576`.
+The earlier 32-bit evaluation minimized online bytes and selected block 4
+at every size from 2^10 through 2^20. Its settings were
+`--base 4 --block 4 --batch-size 1048576`. The six-protocol study also
+weighs rounds and uses [size-specific schedules](benchmarks/paper-2026/median-retune-20260911/memory-feasible/parameters.json).
+For example, the [1,024-key round audit](../README.md#paper-benchmarks)
+uses block 16.
 The library's automatic block heuristic remains the general construction's
 near-logarithmic choice; `packed=true` enables the specialization when its
 public schedule meets the conditions above. Use the explicit selected parameters
