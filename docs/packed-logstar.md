@@ -1,16 +1,15 @@
 # Concrete Pi-logstar optimization
 
-This document describes the first packed implementation and its archived
-evaluation. The current default adds the size-independent changes and proofs in
-[the development audit](logstar-optimization-audit.md). In particular, it reuses
-terminal comparisons for masks and replaces the two block-rank additions with
-local operations. `--optimized 0` retains the construction described below.
-The paper benchmark sweep has not been rerun for the new default.
+[PackedLogStar](../secure-join/Sort/PackedLogStar.cpp) specializes one
+partition of [Pi-logstar](pi-logstar.md) for two equal power-of-two input
+lengths and a terminal block size of at most 16. It returns the same stable
+XOR-shared gather permutation as the general recursive implementation.
+Padded inputs and deeper schedules use the general path. Use `--packed 0`
+to request that path explicitly.
 
-The `optimize-pi-logstar` branch specializes one partition of the main protocol
-for equal power-of-two input lengths. It preserves the stable XOR-shared gather
-permutation interface, with terminal block sizes at most 16. The general recursive implementation remains available
-for padded inputs, deeper schedules, and the `--packed 0` ablation.
+The default configuration reuses neighboring comparisons for the interval
+masks and computes global ranks locally. Use `--optimized 0` to measure
+the variant with explicit interval comparisons and block-rank additions.
 
 ## Block representation and comparisons
 
@@ -24,15 +23,25 @@ Representatives are ordered by `(key, block ID)`. They contain no padding, so
 no infinity bit is needed. The representative network carries its own block ID
 as the permutation payload; a second 32-bit copy is unnecessary.
 
-For an ordered block `B`, its copied predecessor `S`, and the next representative
-`H`, compare only `(key, original source)` in the upper interval masks. The upper test retains a row whose tag is
-less than or equal to `H`'s tag. An equal same-source tag is safe: the row belongs
-to an earlier block of that sorted source. Different-source equal keys have
-different tags. The initial copied block has validity zero. These facts give the
-same active rows as full original-index comparisons with half-open intervals.
+Let `B_i` be the block at position `i` in representative order and `S_i`
+its last predecessor from the opposite list. A shared bit `v_i` records
+whether that predecessor exists. Order keys by `(key, original source)`,
+with the left source first on ties.
 
-Each terminal merge compares all cross-pairs by `(key, original source)` in
-parallel. Sorted inputs make these comparisons monotone along each row and column.
+Each terminal merge uses the comparison matrix
+`L_i[j,k] = v_i AND (S_i[k] < B_i[j])`. Whenever a predecessor exists,
+its minimum precedes every row of `B_i`, so `L_i[j,0] = v_i`. This lets
+the optimized implementation omit the predecessor's first key from the
+broadcast and skip the corresponding comparisons.
+
+The next block's first comparison row also determines which elements
+lie below the upper interval boundary. If the source changes, `B_i`
+becomes the next predecessor, so that row tests the elements of `B_i`.
+If the source stays the same, `S_i` remains the predecessor, so the row
+tests its elements. The other block is already below the next representative
+in stable order. The last interval has no upper boundary.
+
+Sorted inputs make the comparisons monotone along each row and column.
 Adjacent XORs give one-hot insertion positions. Public offsets and source choices
 are accumulated with XORs; only the validity bit needs a secret product per
 candidate. Copied rows with zero predecessors from `B` are inactive, implementing
@@ -48,15 +57,19 @@ Sklansky prefix to group endpoints, and distributes prefixes within groups.
 For `L>8` blocks, this uses `log2(L)+3` AND layers, instead of `2*log2(L)-1`.
 This concrete depth/work tradeoff increases the broadcast's gate count slightly.
 
-For every active output in a block pair, its global rank is the sum of the two
-within-list block-start indices and its local merged position. Rows retained
-in the interval cannot have predecessors in a later opposite-source block.
-The formula therefore counts every preceding input row exactly once.
-When no opposite predecessor exists, its dummy start is zero and its comparison
-bits are forced to zero. Two batched additions per block compute the high rank
-bits for the two halves of the local output; low bits are public positions.
-The additions run in parallel using `~(~a+~b)=a+b+1` modulo the rank word size.
-This removes per-row prefix conversion and all extraction bit-injection OTs.
+Let `m` be the block size and `p` a row's position in its local merge.
+Exactly `i` block representatives precede `B_i`. When the predecessor
+exists, these include the predecessor itself, so the two source-local
+block IDs sum to `i-1`. When it is absent, the dummy has ID zero and the
+IDs sum to `i`. Every active row therefore has global rank
+
+```
+rank = m * (i - v_i) + p
+```
+
+For each public `i` and `p`, the shared bit `v_i` selects between two public
+constants. Each party computes its XOR share locally. The low rank bits
+encode the public within-block offset. Inactive ranks remain unopened.
 
 ## Stable extraction by a joint shuffle
 
@@ -79,13 +92,9 @@ supplies the direct ranks above and omits steps 1 and 2.
 The protocol never opens a payload or an inactive rank. All correlations are
 single-use, and the shuffle uses independent private randomness.
 
-The inherited `Perm::randomize` previously reduced 32-bit random words modulo
-the remaining Fisher--Yates length. That introduces modulo bias and does not
-satisfy the uniform-shuffle premise below. The implementation now uses
-`std::shuffle` with the cryptographic PRNG's 64-bit UniformRandomBitGenerator
-interface, which uses unbiased bounded sampling. This shared correction also
-applies to the block-permutation masks. Measurements made before this correction
-are development diagnostics, not evidence for the corrected security claim.
+`Perm::randomize` uses `std::shuffle` with the cryptographic PRNG's
+64-bit uniform random bit generator interface for both the extraction
+shuffle and the block-permutation masks.
 
 To justify the openings, work in the hybrid where the cryptographic PRNG supplies
 uniform random words and the inherited OT, GMW, and permutation protocols are
@@ -125,8 +134,7 @@ cryptographic tests cover general stable extraction, including one active row,
 all active rows, 32-bit payloads, and rejection of correlation reuse. The prefix
 test covers five core-group settings, boundary sizes, and exhaustive controls.
 
-`--plan` reports a public circuit schedule without preprocessing or execution.
-Its records are labeled `public_schedule`; they are not measurements or verified
-protocol runs. Benchmark records are emitted only after a real execution passes
-the independent stable-gather check. Per-size tuning and measured comparisons
-are recorded separately from these development notes.
+Use `--plan` for public circuit counts. The benchmark checks the reconstructed
+synthetic permutation against a stable plaintext merge after timing.
+See the [stationary SPIN study](benchmarks/logstar/README.md) for measured
+costs and the [Logstar guide](pi-logstar.md#build-and-run) for test commands.

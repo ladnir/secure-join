@@ -1,9 +1,9 @@
 # Shuffled quicksort
 
-`Sort/QuickSort.{h,cpp}` implements the manuscript's shuffle-then-sort baseline
+[QuickSort](../secure-join/Sort/QuickSort.h) implements the shuffle-then-sort baseline
 with real two-party semi-honest cryptography. It returns the same XOR-shared
 **gather permutation** as the merge implementations, including stable ties.
-The [stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md)
+The [stationary SPIN benchmarks](benchmarks/logstar/README.md)
 compare shuffled quicksort with the four merge protocols and Batcher.
 
 The construction follows Protocol 1 and Sections 3.2–3.3 of
@@ -11,7 +11,6 @@ The construction follows Protocol 1 and Sections 3.2–3.3 of
 Comparison Sort Algorithms*](https://www.acsu.buffalo.edu/~mblanton/cse715/sorting-2.pdf).
 The initial shuffle uses the repository's alternating-moduli permutation
 correlations from [Peceny et al., 2024/547](https://eprint.iacr.org/2024/547).
-These references are available online; no additional upload is required.
 
 ## Interface and ordering
 
@@ -31,10 +30,10 @@ preserves original order, with X before Y. The returned `AdditivePerm` satisfies
 
 Before shuffling, each record is extended to `(key, originalPosition)`, with
 the position in the least significant `ceil(log2(N))` bits. This makes every
-comparison value distinct, including for all-equal keys. The indices remain
-secret after shuffling and are returned as shares; they are never opened.
-The library sorts indices rather than wide payloads, allowing its output to be
-used with the repository's existing permutation application facilities.
+comparison value distinct, including for all-equal keys. The library keeps
+the indices secret after shuffling and returns them as shares. The benchmark
+opens the synthetic output after timing to check correctness. Applications
+can use the returned shares to permute wider payloads.
 
 ## Execution and optimizations
 
@@ -120,29 +119,23 @@ E(n) = n-1 + (2/n)*sum_{k=0}^{n-1} E(k)  otherwise.
 ```
 
 The planner evaluates its closed form using harmonic numbers. The leading
-term is `2*N*ln(N) = 1.38629...*N*log2(N)`, consistent with the manuscript's
-approximate 1.44 comparison factor. Three-pivot mode's leading term is
-`(36/13)*N*ln(N)`: its four random spacings have expected entropy
+term is `2*N*ln(N) = 1.38629...*N*log2(N)`. Three-pivot mode has leading
+term `(36/13)*N*ln(N)`. Its four random spacings have expected entropy
 `H_4-1 = 13/12`, and each nonpivot participates in three comparisons. The
 planner marks its nonterminal exact expectation unavailable (`-1`) and
 reports the leading estimate separately. These leading terms are not bounds.
 
-Comparison **work** constants do not give the maximum recursion **depth**.
-The manuscript's 1.44 depth estimate must not be read as an implementation
-guarantee. Actual dependent waves are measured, and rounds also include the
-index suffix, packed openings, and shuffle. Worst-case quicksort remains
-quadratic; the random shuffle gives expected `O(N log N)` comparisons and
-`O(log N)` waves. Reserve exhaustion has a correct fallback rather than an
-assumed high-probability cutoff. No formal benchmark numbers are extrapolated
-from small development tests.
+Comparison counts and recursion depth capture different costs. The runner
+measures dependent waves, including the index suffix, packed openings and
+shuffle. Worst-case quicksort remains quadratic. A uniform random shuffle
+gives an expected `O(N log N)` comparisons and `O(log N)` waves.
 
 ## Validation and commands
 
-In the repository's configured Linux/WSL environment:
+Follow the [Linux build instructions](../README.md#build-on-linux) with
+Boost enabled for TCP. Run the following commands from the repository root.
 
-```sh
-cmake -S . -B out/build/linux
-cmake --build out/build/linux --target shuffledquicksort -j4
+```bash
 ctest --test-dir out/build/linux -R shuffled_quicksort_real_crypto --output-on-failure
 python3 tests/shuffled_quicksort_reference.py
 python3 scripts/check_shuffled_quicksort.py
@@ -155,12 +148,12 @@ out/build/linux/frontend/shuffledquicksort --n 257 --bits 128 --pattern duplicat
 out/build/linux/frontend/shuffledquicksort --n 257 --left 65 --pivots 3
 ```
 
-Unlike the symmetric merge runners, `--n` here means **total rows**. To compare
-against a merge of two size-`n` runs later, pass `--n 2n --left n`.
-`--party 0|1 --address HOST:PORT` supports two-process TCP development tests;
-both parties exchange every public protocol/data-generation parameter before
-preprocessing, rejecting mismatches. Public synthetic data seeds are never
-used for shuffle masks, private permutations, or correlation randomness.
+Here `--n` means **total rows**. For two runs of 64 rows each, use
+`--n 128 --left 64`. For TCP tests, run one process per party with
+`--party 0` or `--party 1` and the same `--address HOST:PORT`. Both parties
+check the public parameters before preprocessing. The seed determines
+synthetic inputs. Private randomness drives shuffle masks, permutations
+and correlations.
 
 The real-crypto self-test verifies random XOR shares, stable duplicates,
 maximum values, odd widths, high-bit comparisons up to 256 bits, terminal
@@ -171,27 +164,3 @@ distributions across input multisets through seven rows. These finite checks
 supplement the shuffle-then-sort security argument; they are not a new formal
 proof or a malicious-security claim. No input-dependent property besides the
 randomized total-order comparison trace is intentionally opened.
-
-Validation at this implementation checkpoint: **all four CTest suites passed**,
-including 111 new real-crypto quicksort cases, 212 Pi-median cases, and 255
-asymmetric-merge cases. The independent oracle passed **142,536 plaintext
-cases**, including exhaustive transcript distributions for both pivot modes.
-The bounded checker passed six large public-only plans, three small local
-executions, three TCP executions (including refills and three pivots), and
-configuration mismatch rejection. No new-source compiler warnings remained;
-the build still emits pre-existing dependency deprecation warnings.
-
-Two additional single development invocations sorted 1,024 random 128-bit keys
-with terminal size 8 and correlation batch size 65,536. Each used its own fresh
-private shuffle; these are noisy observations, not controlled benchmarks:
-
-| Pivots | Comparisons | Dependent online steps | Application bytes, both parties | Online ms | Offline ms |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 12,006 | 164 | 1,748,684 | 2.018 | 483.541 |
-| 3 | 15,747 | 83 | 2,210,986 | 2.135 | 593.705 |
-
-Both outputs were verified and neither required a refill. The single-pivot
-public expectation at this size is 11,921.759 comparisons. The three-pivot run
-illustrates the intended latency/bandwidth tradeoff, with roughly half the
-dependent steps and 26% more application bytes in these two executions.
-These tests do not establish WAN speedups or paper-scale runtime/memory usage.

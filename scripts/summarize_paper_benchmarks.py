@@ -2,6 +2,7 @@
 """Validate raw pairs, then generate the paper's figures and complete tables."""
 import argparse, collections, csv, hashlib, json, math, pathlib, statistics
 from benchmark_root_merge import ceil_root
+from run_paper_benchmarks import PUBLISHED_PARAMS
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 NAMES={'logstar':'Logstar','median':'Median','batcher':'Batcher','quick':'Shuffled quicksort','cube':'CubeRootMerge','sqrt':'SquareRootMerge'}
@@ -25,6 +26,26 @@ def text_file_hashes(path):
         return hashes
     hashes.add(hashlib.sha256(alternate).hexdigest())
     return hashes
+
+
+# The measurement file records the digest of the full planner report. Only
+# this exact archive can use the public projection of that report. Fresh
+# runs must record the digest of the parameter file they actually used.
+ORIGINAL_PARAMETERS = '50f0c6a35e3142946fb402af64b8cd8b259f8126a358c92ebd450414433487e2'
+PUBLIC_PARAMETERS = 'd4afe3dc4d842e34639740fed9319ab962ab16db03e5375cbff882a31669deac'
+PUBLISHED_MEASUREMENTS = '132d80f5e87c3a9cbdaedf08f4ccedab7d32c4094b4d5fa35a12a192a56b4ecc'
+
+
+def check_parameters(paths, files, parameters):
+    hashes = text_file_hashes(parameters)
+    for path, records in zip(paths, files):
+        recorded = {r.get('parameters_sha256') for r in records if r['type'] == 'environment'}
+        if recorded and recorded <= hashes:
+            continue
+        if (recorded == {ORIGINAL_PARAMETERS} and PUBLIC_PARAMETERS in hashes
+                and PUBLISHED_MEASUREMENTS in text_file_hashes(path)):
+            continue
+        raise ValueError(f'Parameter file does not match the recorded experiment in {path}')
 
 
 def spin_settings(files, require_spin):
@@ -88,17 +109,16 @@ def set_measured_rounds(row, audit):
 
 
 def summarize(paths,complete=True,parameters=None,pooled_out=None,require_spin=False):
+    paths = list(paths)
     files=[[json.loads(line) for line in path.read_text().splitlines()] for path in paths]
     settings=spin_settings(files, require_spin)
     records=[record for file_records in files for record in file_records]
     hashes={r['executable_sha256'] for r in records if r['type'] in ['benchmark','round_audit']}
     if len(hashes)!=1:raise ValueError('Expected exactly one executable hash')
     raw=collections.defaultdict(list);audits={}
-    parameters=parameters or ROOT/'docs/benchmarks/paper-2026/parameters.json'
-    plans=json.loads(parameters.read_text())
-    parameter_hashes = text_file_hashes(parameters)
-    if any(r.get('parameters_sha256') not in parameter_hashes for r in records if r['type']=='environment'):
-        raise ValueError('Parameter file does not match the recorded experiment')
+    parameters = parameters or PUBLISHED_PARAMS
+    check_parameters(paths, files, parameters)
+    plans = json.loads(parameters.read_text())
     if settings and any(r.get('executable_sha256') not in hashes for r in records if r['type']=='environment'):
         raise ValueError('SPIN environment and underlying measurements use different executables')
     selected={(s['n'],method):p for s in plans['sizes'] for method,p in s['selected'].items()}
@@ -205,87 +225,6 @@ def summarize(paths,complete=True,parameters=None,pooled_out=None,require_spin=F
         pooled.append(cost)
     if pooled_out is not None:pooled_out.extend(pooled)
     return result
-
-def load_paper_study(median_manifest=None):
-    """Validate the frozen study and an optional complete Median replacement.
-
-    Each rerun dataset retains its own immutable parameter hash. Separate
-    datasets may cover disjoint input sizes, as when a public schedule is
-    revised after a memory-limited attempt. A supplied manifest can be checked
-    before writing the activation file; failed/incomplete runs never activate.
-    """
-    raw = ROOT / 'docs/benchmarks/paper-2026'
-    costs = []
-    rows = summarize([raw / 'measurements.jsonl'], complete=True, pooled_out=costs)
-    params = json.loads((raw / 'parameters.json').read_text())
-    active = raw / 'active-median-revision.json'
-    if median_manifest is None:
-        if not active.exists():
-            return rows, costs, params, None
-        manifest = json.loads(active.read_text())
-    else:
-        manifest = median_manifest
-    folder = (raw / manifest['directory']).resolve()
-    if raw.resolve() not in folder.parents:
-        raise ValueError('Median revision must stay inside the study directory')
-    datasets = manifest.get('datasets', [dict(measurements='measurements.jsonl', parameters='parameters.json')])
-    required = {spec[key] for spec in datasets for key in ('measurements', 'parameters')}
-    if not required <= manifest['sha256'].keys():
-        raise ValueError('Every rerun data and parameter file needs a manifest hash')
-    for name, digest in manifest['sha256'].items():
-        path = (folder / name).resolve()
-        if folder not in path.parents:
-            raise ValueError('Median revision artifact is outside its study directory: ' + name)
-        hashes = (text_file_hashes(path) if path.suffix in ('.json', '.jsonl') else
-                  {hashlib.sha256(path.read_bytes()).hexdigest()})
-        if digest not in hashes:
-            raise ValueError('Median revision artifact hash mismatch: ' + name)
-    revised = []; revised_costs = []; records = []; schedules = {}
-    original_sizes = {s['n']: s for s in params['sizes']}
-    for spec in datasets:
-        data_path = folder / spec['measurements']; parameter_path = folder / spec['parameters']
-        piece_records = [json.loads(line) for line in data_path.read_text().splitlines()]
-        observations = [r for r in piece_records if r['type'] in ('benchmark', 'round_audit')]
-        if not observations or any(r['method'] != 'median' or r['shape'] != 'balanced' for r in observations):
-            raise ValueError('A Median dataset is empty or contains another protocol')
-        environments = [r for r in piece_records if r['type'] == 'environment']
-        if not environments or any(int(r['meminfo'].splitlines()[0].split()[1]) < 25 * 1024**2 for r in environments):
-            raise ValueError('The Median revision did not use the matching Linux memory cap')
-        piece_params = json.loads(parameter_path.read_text())
-        updated_sizes = {s['n']: s for s in piece_params['sizes']}
-        if len(piece_params['sizes']) != len(original_sizes) or updated_sizes.keys() != original_sizes.keys():
-            raise ValueError('Median revision changed the input-size grid')
-        for n, updated in updated_sizes.items():
-            if {k:v for k,v in original_sizes[n]['selected'].items() if k != 'median'} != {
-                    k:v for k,v in updated['selected'].items() if k != 'median'}:
-                raise ValueError('Median revision changed another protocol schedule')
-        observed_sizes = {r['n'] for r in observations}
-        if observed_sizes & schedules.keys():
-            raise ValueError('Median datasets must cover disjoint input sizes')
-        schedules.update({n: updated_sizes[n]['selected']['median'] for n in observed_sizes})
-        revised.extend(summarize([data_path], complete=False, parameters=parameter_path, pooled_out=revised_costs))
-        records.extend(piece_records)
-    audits = [r for r in records if r['type'] == 'round_audit']
-    if len(audits) != 13 or len({r['n'] for r in audits}) != 13:
-        raise ValueError('The Median revision must contain exactly 13 fresh audits')
-    expected = {('balanced', 'median', 1 << e, profile)
-                for e in range(8, 21) for profile in PROFILES}
-    found = {(r['shape'], r['method'], r['n'], r['profile']) for r in revised}
-    if found != expected or len(revised) != 39 or len(revised_costs) != 13:
-        raise ValueError('Median revision is not a complete 39-configuration rerun')
-    for r in revised:
-        if r['trials'] != (3 if r['n'] <= 1 << 16 else 1) or r['offline_rounds'] is None:
-            raise ValueError('Median revision has missing trials or round audits')
-    if {r['executable_sha256'] for r in revised} != {r['executable_sha256'] for r in rows}:
-        raise ValueError('Parameter-only Median revision changed the executable')
-    for n, selected in schedules.items():
-        original_sizes[n]['selected']['median'] = selected
-    return (sorted([r for r in rows if r['method'] != 'median'] + revised,
-                   key=lambda r: (r['shape'], r['method'], r['n'], r['m'], r['profile'])),
-            sorted([r for r in costs if r['method'] != 'median'] + revised_costs,
-                   key=lambda r: (r['shape'], r['method'], r['n'], r['m'])),
-            params, manifest)
-
 
 def texnum(x,decimals=2):
     if x is None:return '--'
@@ -414,16 +353,20 @@ def main():
     ap.add_argument('--allow-incomplete',action='store_true')
     ap.add_argument('--spin-study',action='store_true',
                     help='Require cold-session SPIN records from the supplied raw files; write measured-wave figures and tables to --out')
-    ap.add_argument('--paper-study',action='store_true',help='Validate the frozen study plus any activated Median-only revision')
+    ap.add_argument('--paper-study',action='store_true',help='Validate and summarize the published six-protocol measurements')
     ap.add_argument('--plot-shapes',help='Regenerate only these comma-separated plot shapes; tables and data remain complete')
-    ap.add_argument('--parameters',type=pathlib.Path,default=ROOT/'docs/benchmarks/paper-2026/parameters.json')
+    ap.add_argument('--parameters',type=pathlib.Path,default=PUBLISHED_PARAMS)
     a=ap.parse_args()
     if a.paper_study:
-        if a.raw or a.allow_incomplete or a.spin_study:ap.error('--paper-study only reads the complete frozen datasets')
-        rows,costs,_,_=load_paper_study()
-    else:
-        if not a.raw:ap.error('Specify raw records or --paper-study')
-        costs=[];rows=summarize(a.raw,not a.allow_incomplete,a.parameters,pooled_out=costs,require_spin=a.spin_study)
+        if a.raw or a.allow_incomplete:
+            ap.error('--paper-study only reads the complete published dataset')
+        a.raw = [ROOT / 'docs/benchmarks/logstar/results/measurements.jsonl']
+        a.spin_study = True
+    if not a.raw:
+        ap.error('Specify raw records or --paper-study')
+    costs = []
+    rows = summarize(a.raw, not a.allow_incomplete, a.parameters,
+                     pooled_out=costs, require_spin=a.spin_study)
     if not rows:ap.error('No timed measurements to summarize')
     shapes=a.plot_shapes.split(',') if a.plot_shapes else None
     if shapes and not set(shapes)<=set(METHODS):ap.error('Unknown plot shape')

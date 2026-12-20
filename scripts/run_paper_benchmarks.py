@@ -10,9 +10,8 @@ from benchmark_logstar import trial, PROFILES
 from benchmark_root_merge import ceil_root
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-OUT=ROOT/'docs/benchmarks/paper-2026'
 EXE=ROOT/'out/build/linux/frontend/paper_benchmark'
-PUBLISHED_PARAMS=OUT/'median-retune-20260911/memory-feasible/parameters.json'
+PUBLISHED_PARAMS=ROOT/'docs/benchmarks/parameters.json'
 DEFAULT_BATCH={'stationary':1<<15,'regular':1<<20}
 
 def correlation_options(noise_mode,batch_size,shuffle_schedule='streaming'):

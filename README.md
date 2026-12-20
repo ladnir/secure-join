@@ -28,13 +28,14 @@ were tested on Ubuntu 24.04 under WSL2 with GCC 13 and CMake 3.28.
 You need Git, a C++20 compiler, CMake, Make, Autoconf, Automake, Libtool,
 pkg-config, curl and Python 3.11 or newer. CMake downloads and builds
 dependencies, including Boost and the pinned cryptographic libraries.
-Build on the machine that will run the binaries because the release build
-uses native CPU instructions.
+TCP examples and the paper benchmarks require `SECUREJOIN_ENABLE_BOOST=ON`,
+as set below. Build on the machine that will run the binaries because
+the release build uses native CPU instructions.
 
-For a fresh checkout of the merge experiments, use the following branch.
+For a fresh checkout, clone the default branch.
 
 ```bash
-git clone --branch optimize-pi-logstar https://github.com/ladnir/secure-join.git
+git clone https://github.com/ladnir/secure-join.git
 cd secure-join
 ```
 
@@ -53,8 +54,8 @@ cmake --build out/build/linux --parallel 4 --target \
 
 The static library is `out/build/linux/secure-join/libsecureJoin.a`.
 The executables are under `out/build/linux/frontend/`. The pooled benchmark
-is a Linux-only target and must be requested explicitly. The examples
-below use the build tree and require no installation.
+requires Linux and Boost. Request its target explicitly as shown above.
+The examples use the build tree and require no installation.
 
 ## Run a merge
 
@@ -67,8 +68,10 @@ out/build/linux/frontend/logstar --n 64 --bits 32 --base 4 --block 4 \
 ```
 
 A successful run prints JSON with `"real_crypto":true` and `"verified":true`.
-The executable generates public synthetic keys and reconstructs the result
-after timing to check it against a stable plaintext merge.
+The merge executables use public synthetic keys, including in TCP mode.
+They reconstruct the permutation after timing to check it against a stable
+plaintext merge. For private data, use the [library API](#use-the-library)
+and keep the output shares private.
 
 ### Try the other protocols
 
@@ -132,14 +135,14 @@ out/build/linux/frontend/secJoinfrontend -u OmJoin_join_Test
 
 ## Paper benchmarks
 
-The [six-protocol evaluation](docs/benchmarks/rebuttal-stationary-20261206/README.md)
-includes the [dependency revisions](docs/benchmarks/rebuttal-stationary-20261206/production-build.json),
-[390 timing summaries](docs/benchmarks/rebuttal-stationary-20261206/results/all-results.csv)
-and [communication and round counts for 130 cases](docs/benchmarks/rebuttal-stationary-20261206/results/protocol-costs.csv).
+The [six-protocol evaluation](docs/benchmarks/logstar/README.md)
+includes the [dependency revisions](docs/benchmarks/logstar/production-build.json),
+[390 timing summaries](docs/benchmarks/logstar/results/all-results.csv)
+and [communication and round counts for 130 cases](docs/benchmarks/logstar/results/protocol-costs.csv).
 The LAN and WAN links were emulated on one machine.
 
 Reproduce the Logstar round audit for 1,024 keys per list using the
-[recorded parameters](docs/benchmarks/paper-2026/median-retune-20260911/memory-feasible/parameters.json).
+[recorded parameters](docs/benchmarks/parameters.json).
 This local audit counts synchronous message waves. The network benchmarks
 use separate TCP endpoints with two workers each.
 
@@ -157,7 +160,7 @@ independent clock readings. It reads the saved observations without
 launching new experiments.
 
 ```bash
-python3 docs/benchmarks/rebuttal-stationary-20261206/check_native.py
+python3 docs/benchmarks/logstar/check_native.py
 ```
 
 To regenerate both CSVs from the archived measurements, use a separate
@@ -165,7 +168,7 @@ output directory. The script validates 930 timed trials and 130 round
 audits. Both `cmp` commands should finish silently.
 
 ```bash
-study=docs/benchmarks/rebuttal-stationary-20261206
+study=docs/benchmarks/logstar
 mkdir -p out/verified-results
 cp "$study/results/measurements.jsonl" out/verified-results/
 python3 "$study/grid.py" --aggregate --out out/verified-results

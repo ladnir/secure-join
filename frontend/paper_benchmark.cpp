@@ -16,7 +16,7 @@
 #include <ctime>
 #include <system_error>
 #ifdef SECUREJOIN_PAPER_QPC
-#include "docs/benchmarks/post-reboot-20261205/phase-diagnostic/clock_probe.hpp"
+#include "clock_probe.hpp"
 #endif
 #include <iomanip>
 #include <iostream>

@@ -1,9 +1,9 @@
 # Pi-median implementation
 
-`secure-join/Sort/PiMedian.h` implements the paper's recursive **Pi-median
-merge**, not median selection. It merges two sorted, equally sized lists of
-unsigned XOR-shared keys and returns an XOR-shared gather permutation of
-`X || Y`: output row `i` comes from original input row `pi[i]`. Equal keys
+[PiMedian](../secure-join/Sort/PiMedian.h) implements the paper's recursive
+**Pi-median merge**. It merges two sorted, equally sized lists of unsigned
+XOR-shared keys and returns an XOR-shared gather permutation of `X || Y`.
+Output row `i` comes from original input row `pi[i]`. Equal keys
 preserve their original input order, with X before Y.
 
 The library and public planner accept 1–256-bit keys. The synthetic runner accepts 1–64 bits;
@@ -11,16 +11,15 @@ its correctness suite also exercises 65-, 127- and 256-bit keys. Non-power-of-tw
 lengths are padded with an explicit infinity bit, leaving the entire unsigned
 key domain available. `n` always means **the length of each input list**.
 
-See the [stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md)
+See the [stationary SPIN benchmarks](benchmarks/logstar/README.md)
 for measured Pi-median timings, communication and rounds. The public planner
 reports a calculated schedule without executing the protocol.
 
 ## Relationship to the paper
 
-The implementation follows `constructiontwo.tex`, `constructioncuberoot.tex`,
-`blockalignment.tex`, and the `UpdatePermutation` procedure in
-`subprotocolssubprocedures.tex` in the accompanying paper source. At each
-level, with parent half-size `s`, choose `k` medians and child size `m=s/k`.
+The [Logstar paper](https://eprint.iacr.org/2024/159) describes Pi-median
+using cube-root merge, block alignment and the `UpdatePermutation` procedure.
+At each level, with parent half-size `s`, choose `k` medians and child size `m=s/k`.
 The medians are block **maxima**, at `(i+1)*m-1`, as in the formal protocol and
 notation. The overview also contains a block-minimum convention; the
 implementation consistently uses the formal block-maximum convention.
@@ -40,11 +39,9 @@ The two directions and **every instance at a level** share SIMD GMW calls and
 batch-wide shuffles. There is no sequential per-child protocol loop. For `B`
 parent instances, the next level has `2Bk` instances and twice as many rows.
 The default is `m=2^floor(2*log2(s)/3)`, with Batcher leaves after at most two
-alignment levels, or earlier when `s<=16`. The **two-level Batcher default**
-follows the paper's concrete-evaluation choice in `evaluation.tex`, which
-deliberately stops earlier than the asymptotic presentation. Setting
-`--max-depth 0 --leaf allpairs` instead follows recursion down to the base
-threshold. Both retain cube-root recursion up to public rounding.
+alignment levels, or earlier when `s<=16`. To recurse down to the base
+threshold, use `--max-depth 0 --leaf allpairs`. Both configurations use
+cube-root recursion up to public rounding.
 After `d` alignment levels, there are exactly `2*padded_n*2^d` rows.
 The capped Batcher profile is a concrete optimization, not an `O(log log n)`
 round claim for unbounded `n`. Uncapped recursion with a fixed all-pairs base
@@ -143,7 +140,7 @@ overwritten input scratch space is allocated without clearing it first.
 | Library option | Runner flag | Meaning |
 |---|---|---|
 | `baseCase` | `--base-case` | Stop recursion at or below this power-of-two half-size. Default 16. |
-| `maxDepth` | `--max-depth` | Maximum alignment levels. Default 2, matching the paper's concrete evaluation; 0 removes the cap. |
+| `maxDepth` | `--max-depth` | Maximum alignment levels. The default is 2. Set 0 to remove the cap. |
 | `childSizes` | `--children` | Comma-separated child sizes, from outermost level inward. Each positive value must be a power of two smaller than its parent. |
 | `cubeBlocks` | `--cube-blocks` | Independently choose the long-list block size of the asymmetric merge at each level. |
 | `leaf` | `--leaf allpairs\|batcher\|bitonic` | All-pairs comparisons, Batcher odd-even (default), or the alternative bitonic network. |
@@ -161,8 +158,8 @@ The resource guard bounds rows, not peak RAM. Deeper recursion doubles dummy
 storage per level; larger all-pairs leaves increase comparisons quadratically.
 Correlation preprocessing also occupies memory. Choosing fewer levels, a
 different terminal merge, and smaller correlation batches changes these costs.
-Full-size runtime and peak memory remain to be measured before selecting the
-paper's final parameters; no setting here is claimed to be globally optimal.
+The [paper schedules](benchmarks/parameters.json) record the parameters
+selected for each public size. They can differ from the library defaults.
 
 ## Round and communication accounting
 
@@ -195,43 +192,9 @@ updates. Transport framing is excluded. Runtime JSON keeps actual sent and
 received counters, preprocessing and online phases separately, and per-stage
 counts. Synthetic output verification occurs after phase accounting.
 
-For the default `n=2^20` schedule, the public plan has two alignment levels
-with half-sizes `2^20 -> 8192 -> 256`, cube blocks `128,32`, and `8n` expanded
-rows. It uses **50,609,920 comparisons**, versus approximately 54.3 million in
-the paper's concrete estimate. Odd-even leaves remove 4,177,920 comparisons
-from the previous implementation's 54,787,840. The following are **calculated
-plans only**:
-
-| Key bits | Alignment / leaf comparison bits | Full online dependency bound | Application payload bytes, both parties |
-|---:|---:|---:|---:|
-| 32 | 34 / 43 | 123 | 3,889,367,360 |
-| 128 | 130 / 139 | 149 | 10,574,522,944 |
-
-With the same recursion parameters at every `n=2^10,...,2^20`, implementation
-version 2 reduces calculated application payload by **8.69–12.11% for 32-bit
-keys** and **8.38–12.12% for 128-bit keys**, compared with version 1. Every
-dependency bound is unchanged. These reductions come from the network and
-circuit changes, with no selection of parameters for individual list sizes.
-
-Three small local development checks used the same default recursion and
-`--batch-size 65536`, with one invocation per version and configuration:
-
-| n / key bits / pattern | Online ms, v1 → v2 | Preprocessing ms, v1 → v2 |
-|---|---:|---:|
-| 33 / 7 / equal | 0.316 → 0.360 | 132.438 → 124.874 |
-| 257 / 32 / duplicates | 3.036 → 2.846 | 444.442 → 419.821 |
-| 1024 / 64 / random | 8.395 → 7.618 | 946.453 → 842.457 |
-
-All outputs were verified. These are noisy development observations, without
-repetitions or parameter tuning; they do not establish a runtime speedup for
-all sizes. The communication reductions above follow from public circuits.
-
-The paper's 128-bit table estimates 118 rounds. The implemented full bound is
-higher: it includes tie and infinity bits, compare-exchange payload selection,
-rank arithmetic, block routing, and final compaction. In particular, comparison
-widths above 128 incur another Boolean layer. Similar comparison counts
-do not imply equality of complete communication or round costs. These plans
-do not establish large-run runtime or memory usage.
+Use `--plan` to compare these bounds across public configurations. Key
+widths, tie bits, alignment and extraction all contribute to the final
+round count. For measured rounds, use the [paper benchmark results](benchmarks/logstar/results/protocol-costs.csv).
 
 ## Use and validation
 
@@ -240,33 +203,32 @@ Initialize a fresh `PiMedian` with an initialized real `CorGenerator`. Call
 with `prepare(socket, privatePrng)`, wait for both, then call `merge()` once.
 The library never reconstructs keys or the returned gather permutation.
 
-In the configured Linux/WSL build environment:
+Follow the [Linux build instructions](../README.md#build-on-linux) with
+Boost enabled for the TCP tests. Run these commands from the repository root.
 
-```sh
-cmake -S . -B out/build/linux
-cmake --build out/build/linux --target pimedian -j4
+```bash
 ctest --test-dir out/build/linux -R pi_median_real_crypto --output-on-failure
 python3 tests/pi_median_reference.py
 python3 scripts/check_pi_median.py
 
-# Plan only: no preprocessing or online execution, including at n=2^20.
+# Inspect the million-key schedule without generating correlations.
 out/build/linux/frontend/pimedian --n 1048576 --plan
 
-# The asymptotic recursion with all-pairs leaves, also plan only.
+# Plan uncapped recursion with all-pairs leaves.
 out/build/linux/frontend/pimedian --n 1048576 --max-depth 0 --leaf allpairs --plan
 
-# Example public override; not a recommendation derived from measurements.
+# Override public block sizes.
 out/build/linux/frontend/pimedian --n 1024 --base-case 8 \
   --children 64,8 --cube-blocks 16,8 --plan
 
-# Small development execution with correctness reconstruction.
+# Run a small synthetic merge and verify its output.
 out/build/linux/frontend/pimedian --n 65 --leaf allpairs --base-case 8 \
   --pattern duplicates --batch-size 16384
 ```
 
-`scripts/plan_pi_median.py` can later compare a public candidate set for every
-`n=2^10..2^20`, recording each candidate and the selection in a **new** JSON
-file. It only invokes `pimedian --plan`; it cannot launch a benchmark sweep.
+`scripts/plan_pi_median.py` compares a public candidate set for each
+`n=2^10..2^20` and saves each candidate and the selection in a new JSON
+file. It invokes `pimedian --plan` for each candidate.
 It varies floor/ceiling recursion rounding, base thresholds, leaf backend,
 two-level versus uncapped recursion, and cube-block scale. The objective is payload plus a configurable byte weight
 per dependent step, optionally under a round cap. This is a public cost model,
@@ -288,15 +250,6 @@ public schedules for all eleven requested sizes, checks small local/TCP
 outputs and byte accounting, and rejects mismatched TCP configurations.
 
 ## Security scope
-
-Validation at this implementation checkpoint: all three CTest suites passed,
-including 212 Pi-median real-crypto cases and 255 asymmetric-merge regression
-cases; the independent plaintext oracle passed 64,008 protocol cases and
-4,590 stable leaf-network cases, including the public-position simplification.
-The focused checker passed 22 large public schedules (odd-even and bitonic for
-each requested size), six small local/TCP executions, parameter/backend
-mismatch rejection, and selection/accounting checks. An eighteen-candidate
-public-only planner smoke check also completed.
 
 The target is two-party semi-honest execution on sorted inputs, matching the
 repository. Mock/debug correlations and reuse of a consumed instance are

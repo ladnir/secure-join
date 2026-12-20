@@ -17,52 +17,42 @@ The output uses the existing `AdditivePerm` type, which despite its name contain
 XOR shares of `u32` indices, not arithmetic shares.
 
 For the current six-protocol comparison, see the
-[stationary SPIN benchmarks](benchmarks/rebuttal-stationary-20261206/README.md).
-The [packed measurements](packed-results.md) and
-[earlier measurements](logstar-results.md) document prior implementations.
+[stationary SPIN benchmarks](benchmarks/logstar/README.md).
 
 ## Optimized concrete path
 
-The current default also enables the size-independent improvements documented
-in [the development audit](logstar-optimization-audit.md): comparison reuse,
-omitted predecessor minima, local rank construction, and common comparator and
-network improvements for both Pi-logstar and Batcher. `--optimized 0` restores
-the archived circuit schedules. Use the stationary SPIN results above for
-measurements with the updated dependencies.
+By default, Pi-logstar reuses terminal comparisons, skips the predecessor
+minimum and computes block ranks locally. Both Pi-logstar and the Batcher
+baseline use the same optimized comparator and odd-even merge network.
+Use `--optimized 0` to disable these circuit optimizations.
 
-For unpadded power-of-two inputs with one partition and block size at most 16,
-the default `packed` option uses compressed block IDs, a hybrid prefix, batched
+When the input length is a power of two and exceeds the base cutoff, the
+packed path runs if the outer block size is at most 16 and at most the
+base cutoff. This single partition uses compressed block IDs, a hybrid prefix, batched
 all-pairs base merges, direct global ranks, and stable shuffled extraction.
-See [the complete optimization and security argument](packed-logstar.md).
+See the [packed implementation and extraction argument](packed-logstar.md).
 Set `--packed 0` to run the general construction below. `--plan` prints public
 circuit counts without claiming an executed or verified benchmark.
-The earlier 32-bit evaluation minimized online bytes and selected block 4
-at every size from 2^10 through 2^20. Its settings were
-`--base 4 --block 4 --batch-size 1048576`. The six-protocol study also
-weighs rounds and uses [size-specific schedules](benchmarks/paper-2026/median-retune-20260911/memory-feasible/parameters.json).
-For example, the [1,024-key round audit](../README.md#paper-benchmarks)
-uses block 16.
-The library's automatic block heuristic remains the general construction's
-near-logarithmic choice; `packed=true` enables the specialization when its
-public schedule meets the conditions above. Use the explicit selected parameters
-to reproduce the optimized evaluation.
+
+The [paper schedules](benchmarks/parameters.json) set parameters by input
+size. For example, the [1,024-key round audit](../README.md#paper-benchmarks)
+uses block size 16. If the caller omits `--block`, the library chooses a
+power of two near the logarithm of the padded length.
 
 ## General construction
 
-This follows `constructionone.tex` in the accompanying paper: block merge,
-transition-block broadcast, interval masking, parallel recursion, and final
-in-order extraction. The practical construction expands the physical array by
-two at each partition level. It does **not** implement the further subproblem
-pruning described in `logstarextension.tex`. Thus its formal work bound is the
-paper's unpruned `O(n * 2^(log* n))` word operations, rather than the extension's
-`O(n log* n)`. With the default cutoff there are only one or two partition levels
-at practical sizes. The benchmark exposes the actual expanded size.
+The implementation follows the main [Logstar construction](https://eprint.iacr.org/2024/159)
+with block merge, transition-block broadcast, interval masking, parallel
+recursion and final in-order extraction. Each partition level doubles the
+physical array size. The implementation omits the optional pruning extension,
+so the paper's unpruned bound of `O(n * 2^(log* n))` word operations applies.
+The benchmark reports the actual expanded size.
 
 1. Pad each input to a public power of two with an explicit infinity bit. Real
    maximum-valued keys remain distinct from padding. Order by `(infinity, key,
    original_index)` to make ties stable, including equal keys across both inputs.
 2. Choose a power-of-two block size near `ceil(log2(n))`. Merge the two sorted
-   lists of block minima with a Batcher bitonic **merge** network. The network
+   lists of block minima with a Batcher **merge** network. The network
    carries block indices, not block contents. Apply its shared gather permutation
    to whole blocks with the repository's correlated permutation protocol.
 3. Reset a source bit to identify the two **current** recursive inputs. A
@@ -185,18 +175,10 @@ Reported measurements distinguish:
 
 ## Build and run
 
-On x86 hosts with both AVX2 and VAES, add `-DENABLE_VAES=ON` to the CMake
-configuration below to enable 256-bit AES in libOTe and cryptoTools. This option
-selects instructions at compile time. Run the resulting binary on a CPU with
-both features. A single `paper_benchmark` binary applies the setting to every protocol.
+Follow the [Linux build instructions](../README.md#build-on-linux) with Boost
+enabled. From the repository root, run the following checks and example.
 
-Linux with C++20, CMake, Python, Git, and the usual autotools prerequisites:
-
-```sh
-cmake -S . -B out/build/linux -DCMAKE_BUILD_TYPE=Release \
-  -DFETCH_AUTO=ON -DSECUREJOIN_ENABLE_BOOST=ON -DSUDO_FETCH=OFF
-cmake --build out/build/linux --target logstar secJoinfrontend -j4
-out/build/linux/frontend/logstar --self-test
+```bash
 ctest --test-dir out/build/linux -R pi_logstar_real_crypto --output-on-failure
 out/build/linux/frontend/secJoinfrontend -u BatchPrefix_Test
 out/build/linux/frontend/secJoinfrontend -u StableSecretExtract_Test
@@ -209,7 +191,7 @@ out/build/linux/frontend/logstar --n 4096 --bits 32 --base 4 --block 4 --batch-s
 Use `--base` equal to or larger than the padded list size for a pure Batcher
 merge baseline. `--block` overrides only the outermost partition block size and
 must be a power of two smaller than the padded input length. `--block 0` chooses
-automatically. Compare cutoffs, blocks, and correlation batches using:
+automatically. The following command compares cutoffs and block sizes locally.
 
 ```sh
 python3 scripts/benchmark_logstar.py --sizes 1024,4096 --bases 8,16,4096 \
