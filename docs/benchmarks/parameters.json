@@ -1,0 +1,642 @@
+{
+  "key_bits": 32,
+  "sizes": [
+    {
+      "n": 256,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 63,
+          "payload": 1036096,
+          "padded_ands": 2042112
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "8",
+            "--max-depth",
+            "1",
+            "--children",
+            "8",
+            "--cube-blocks",
+            "4",
+            "--leaf",
+            "allpairs"
+          ],
+          "rounds": 45,
+          "payload": 461904,
+          "online_gmw_ands_padded": 824832
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "8"
+          ],
+          "rounds": 23,
+          "payload": 21200,
+          "online_gmw_ands_padded": 33280
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "8"
+          ],
+          "rounds": 39,
+          "payload": 31200,
+          "online_gmw_ands_padded": 51200
+        }
+      }
+    },
+    {
+      "n": 512,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 71,
+          "payload": 1078080,
+          "padded_ands": 2096000
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "8",
+            "--max-depth",
+            "1",
+            "--children",
+            "8",
+            "--cube-blocks",
+            "4",
+            "--leaf",
+            "allpairs"
+          ],
+          "rounds": 46,
+          "payload": 1447040,
+          "online_gmw_ands_padded": 2692352
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "8"
+          ],
+          "rounds": 23,
+          "payload": 38316,
+          "online_gmw_ands_padded": 58496
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 41,
+          "payload": 67680,
+          "online_gmw_ands_padded": 111104
+        }
+      }
+    },
+    {
+      "n": 1024,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 79,
+          "payload": 1156864,
+          "padded_ands": 2193408
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "32",
+            "--max-depth",
+            "1",
+            "--children",
+            "32",
+            "--cube-blocks",
+            "8",
+            "--leaf",
+            "allpairs"
+          ],
+          "rounds": 47,
+          "payload": 2871152,
+          "online_gmw_ands_padded": 5339008
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 23,
+          "payload": 79712,
+          "online_gmw_ands_padded": 122496
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 41,
+          "payload": 123624,
+          "online_gmw_ands_padded": 201984
+        }
+      }
+    },
+    {
+      "n": 2048,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 87,
+          "payload": 2301312,
+          "padded_ands": 4328192
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "32",
+            "--max-depth",
+            "1",
+            "--children",
+            "32",
+            "--cube-blocks",
+            "8",
+            "--leaf",
+            "allpairs"
+          ],
+          "rounds": 47,
+          "payload": 6849792,
+          "online_gmw_ands_padded": 12816384
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 23,
+          "payload": 136162,
+          "online_gmw_ands_padded": 200320
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "32"
+          ],
+          "rounds": 43,
+          "payload": 272304,
+          "online_gmw_ands_padded": 445440
+        }
+      }
+    },
+    {
+      "n": 4096,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 95,
+          "payload": 4629824,
+          "padded_ands": 8710784
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "64",
+            "--max-depth",
+            "1",
+            "--children",
+            "64",
+            "--cube-blocks",
+            "8",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 84,
+          "payload": 7294656,
+          "online_gmw_ands_padded": 13206400
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "16"
+          ],
+          "rounds": 24,
+          "payload": 268936,
+          "online_gmw_ands_padded": 392704
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "32"
+          ],
+          "rounds": 43,
+          "payload": 503392,
+          "online_gmw_ands_padded": 821376
+        }
+      }
+    },
+    {
+      "n": 8192,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "8"
+          ],
+          "rounds": 111,
+          "payload": 5556800,
+          "padded_ands": 9983104
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "128",
+            "--max-depth",
+            "1",
+            "--children",
+            "128",
+            "--cube-blocks",
+            "16",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 91,
+          "payload": 13896256,
+          "online_gmw_ands_padded": 25024128
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "32"
+          ],
+          "rounds": 24,
+          "payload": 547454,
+          "online_gmw_ands_padded": 800384
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "64"
+          ],
+          "rounds": 45,
+          "payload": 1109336,
+          "online_gmw_ands_padded": 1811584
+        }
+      }
+    },
+    {
+      "n": 16384,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 127,
+          "payload": 8926272,
+          "padded_ands": 15460480
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "128",
+            "--max-depth",
+            "1",
+            "--children",
+            "128",
+            "--cube-blocks",
+            "16",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 91,
+          "payload": 36732096,
+          "online_gmw_ands_padded": 67603712
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "32"
+          ],
+          "rounds": 24,
+          "payload": 1059892,
+          "online_gmw_ands_padded": 1532672
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "64"
+          ],
+          "rounds": 45,
+          "payload": 2077472,
+          "online_gmw_ands_padded": 3389056
+        }
+      }
+    },
+    {
+      "n": 32768,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 135,
+          "payload": 18924800,
+          "padded_ands": 32541184
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "256",
+            "--max-depth",
+            "1",
+            "--children",
+            "256",
+            "--cube-blocks",
+            "16",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 98,
+          "payload": 71241152,
+          "online_gmw_ands_padded": 130263808
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "32"
+          ],
+          "rounds": 24,
+          "payload": 2172656,
+          "online_gmw_ands_padded": 3149952
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "128"
+          ],
+          "rounds": 47,
+          "payload": 4532000,
+          "online_gmw_ands_padded": 7380480
+        }
+      }
+    },
+    {
+      "n": 65536,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 143,
+          "payload": 39528896,
+          "padded_ands": 68440960
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "256",
+            "--max-depth",
+            "1",
+            "--children",
+            "256",
+            "--cube-blocks",
+            "16",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 99,
+          "payload": 194096128,
+          "online_gmw_ands_padded": 363550208
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "64"
+          ],
+          "rounds": 24,
+          "payload": 4436472,
+          "online_gmw_ands_padded": 6187776
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "128"
+          ],
+          "rounds": 48,
+          "payload": 8447936,
+          "online_gmw_ands_padded": 13470080
+        }
+      }
+    },
+    {
+      "n": 131072,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 151,
+          "payload": 82657920,
+          "padded_ands": 143820032
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "32",
+            "--max-depth",
+            "2",
+            "--children",
+            "1024,32",
+            "--cube-blocks",
+            "32,8",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 102,
+          "payload": 460910144,
+          "online_gmw_ands_padded": 790211584
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "64"
+          ],
+          "rounds": 24,
+          "payload": 8722882,
+          "online_gmw_ands_padded": 12049536
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "256"
+          ],
+          "rounds": 50,
+          "payload": 18857112,
+          "online_gmw_ands_padded": 30235648
+        }
+      }
+    },
+    {
+      "n": 262144,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 159,
+          "payload": 172467008,
+          "padded_ands": 301942400
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "512",
+            "--max-depth",
+            "1",
+            "--children",
+            "512",
+            "--cube-blocks",
+            "32",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 107,
+          "payload": 966120704,
+          "online_gmw_ands_padded": 1828439040
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "64"
+          ],
+          "rounds": 24,
+          "payload": 18349600,
+          "online_gmw_ands_padded": 25689088
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "256"
+          ],
+          "rounds": 50,
+          "payload": 34595776,
+          "online_gmw_ands_padded": 55064192
+        }
+      }
+    },
+    {
+      "n": 524288,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 167,
+          "payload": 363848704,
+          "padded_ands": 633325568
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "1024",
+            "--max-depth",
+            "1",
+            "--children",
+            "1024",
+            "--cube-blocks",
+            "32",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 114,
+          "payload": 1769795840,
+          "online_gmw_ands_padded": 3323304960
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "128"
+          ],
+          "rounds": 24,
+          "payload": 35912846,
+          "online_gmw_ands_padded": 49548416
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "512"
+          ],
+          "rounds": 52,
+          "payload": 77651260,
+          "online_gmw_ands_padded": 124469504
+        }
+      }
+    },
+    {
+      "n": 1048576,
+      "selected": {
+        "logstar": {
+          "options": [
+            "--block",
+            "4"
+          ],
+          "rounds": 175,
+          "payload": 757966016,
+          "padded_ands": 1327188352
+        },
+        "median": {
+          "options": [
+            "--base-case",
+            "2048",
+            "--max-depth",
+            "1",
+            "--children",
+            "2048",
+            "--cube-blocks",
+            "64",
+            "--leaf",
+            "batcher"
+          ],
+          "rounds": 121,
+          "payload": 3226771200,
+          "online_gmw_ands_padded": 6019463168
+        },
+        "cube": {
+          "options": [
+            "--block",
+            "128"
+          ],
+          "rounds": 24,
+          "payload": 71747528,
+          "online_gmw_ands_padded": 98571776
+        },
+        "sqrt": {
+          "options": [
+            "--block",
+            "512"
+          ],
+          "rounds": 52,
+          "payload": 141886528,
+          "online_gmw_ands_padded": 225500288
+        }
+      }
+    }
+  ]
+}
