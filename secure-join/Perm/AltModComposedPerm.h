@@ -58,6 +58,12 @@ namespace secJoin
             }
         }
 
+        // Override the receiver's correction schedule after init, before generating this shuffle.
+        void setPipelineF4Corrections(bool enabled)
+        {
+            mPermSender.mPrfRecver.mPipelineF4Corrections = enabled;
+        }
+
         // Generate the required correlated randomness.
         void preprocess();
 
