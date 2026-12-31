@@ -102,6 +102,8 @@ namespace secJoin
 		// true if we should just fake the correlation generation
 		bool mMock = false;
         oc::SdNoiseDistribution mNoise;
+        // Transport schedule for wPRF receivers initialized in this session.
+        bool mPipelineF4Corrections = false;
         std::shared_ptr<SpinBankPool> mBanks;
 
 		// used to determine which party should go first when its ambiguous.

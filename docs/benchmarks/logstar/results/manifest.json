@@ -1,0 +1,51 @@
+{
+  "executable_sha256": "a3665405574f2743f609e4f31dc380913df3613ea34a72c3f14d6b25ba185731",
+  "public_parameters_sha256": "50f0c6a35e3142946fb402af64b8cd8b259f8126a358c92ebd450414433487e2",
+  "phase_clock": "CLOCK_MONOTONIC_RAW",
+  "protocol_sizes": 130,
+  "timing_cells": 390,
+  "timed_trials": 930,
+  "round_audits": 130,
+  "sessions": [
+    {
+      "session": 1,
+      "cpu": "Intel(R) Core(TM) i9-14900HX",
+      "memory_kib": 16230532,
+      "clock_frequency": 10000000,
+      "measured_links": {
+        "lan": {
+          "nominal_mbit_s_each_direction": 1000,
+          "added_rtt_ms": 0.2,
+          "ping_summary": "rtt min/avg/max/mdev = 0.244/0.295/0.347/0.034 ms",
+          "receiver_goodput_mbit_s": [
+            956.6282590132682,
+            956.5218714060626,
+            956.6756137915622,
+            956.6629358266488
+          ]
+        },
+        "wan": {
+          "nominal_mbit_s_each_direction": 100,
+          "added_rtt_ms": 40,
+          "ping_summary": "rtt min/avg/max/mdev = 40.144/40.321/40.455/0.101 ms",
+          "receiver_goodput_mbit_s": [
+            95.70865064693163,
+            95.70326524787393,
+            95.70908886669449,
+            95.70668588919519
+          ]
+        }
+      }
+    }
+  ],
+  "timed_endpoints": 1550,
+  "public_seed_rule": "1000 + zero-based repetition",
+  "timed_trials_with_endpoint_swap": 0,
+  "audits_with_observed_paging": 0,
+  "file_sha256": {
+    "all-results.csv": "46b4581017f5f330103a32242138f3196bbbabf29ff548725cc2a958445755b1",
+    "protocol-costs.csv": "1e1ba5b70e497480d34a34b880ca206a0c4f20de9e51f860d4a818c6070412bf",
+    "measurements.jsonl": "132d80f5e87c3a9cbdaedf08f4ccedab7d32c4094b4d5fa35a12a192a56b4ecc",
+    "clock-checks.jsonl": "2a12f5d463ddf31987030e9e2dba5171f01f39fe1c4603f607d3c7c1894fe64f"
+  }
+}

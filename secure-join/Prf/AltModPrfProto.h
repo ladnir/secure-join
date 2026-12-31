@@ -197,6 +197,7 @@ namespace secJoin
 
         // a flag to control which mod 2 protocol to use. F4 is faster.
         bool mUseMod2F4Ot = true;
+        bool mPipelineF4Corrections = false;
 
         // When the inputs/key are shared, we need to convert the F2 
         // expanded into into F3 shares. This is acheived using this proto.

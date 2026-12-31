@@ -1092,6 +1092,75 @@ void AltModWPrf_mod2OtF4_test(const oc::CLP& cmd)
 }
 
 
+void AltModWPrf_pipelinedF4_test()
+{
+	constexpr u64 inputs = 129, rows = AltModPrf::MidSize, cols = 256;
+	constexpr u64 batchSize = 32768, prefixSize = 128;
+	std::array<oc::Matrix<block>, 2> low, high;
+	for (u64 party = 0; party < 2; ++party)
+	{
+		oc::Matrix<u16> trits(rows, cols);
+		for (u64 i = 0; i < trits.size(); ++i)
+			trits.data()[i] = party == 0 ? i % 3 : (i / 3) % 3;
+		low[party].resize(rows, cols / 128);
+		high[party].resize(rows, cols / 128);
+		mod3BitDecompostion(trits, low[party], high[party]);
+	}
+
+	auto run = [&](bool pipelined) {
+		auto sockets = coproto::LocalAsyncSocket::makePair();
+		auto correlations = coproto::LocalAsyncSocket::makePair();
+		PRNG prng0(oc::ZeroBlock), prng1(oc::OneBlock);
+		CorGenerator gen0, gen1;
+		gen0.init(correlations[0].fork(), prng0, 0, 2, batchSize, false);
+		gen1.init(correlations[1].fork(), prng1, 1, 2, batchSize, false);
+		gen0.mGenState->mPipelineF4Corrections = pipelined;
+		gen1.mGenState->mPipelineF4Corrections = pipelined;
+
+		// Offset this request so the first segment ends mid-row and the last
+		// contains only one packed block. Both modes use real correlations.
+		gen0.request<F4BitOtSend>(prefixSize);
+		gen1.request<F4BitOtRecv>(prefixSize);
+		AltModWPrfSender sender;
+		AltModWPrfReceiver receiver;
+		sender.init(inputs, gen0);
+		receiver.init(inputs, gen1);
+		const auto& segments = receiver.mMod2F4Req.mReqState->mBatches_;
+		if (receiver.mPipelineF4Corrections != pipelined || segments.size() != 3 ||
+			segments[0].mBegin != prefixSize || segments[0].mSize != batchSize - prefixSize ||
+			segments[1].mSize != batchSize || segments[2].mSize != prefixSize)
+			throw RTE_LOC;
+		sender.preprocess();
+		receiver.preprocess();
+		std::array<oc::Matrix<block>, 2> shares;
+		for (auto& share : shares)
+			share.resize(rows, cols / 128);
+		auto tasks = macoro::sync_wait(macoro::when_all_ready(
+			sender.mod2OtF4(low[0], high[0], shares[0], sockets[0]),
+			receiver.mod2OtF4(low[1], high[1], shares[1], sockets[1]),
+			gen0.start(), gen1.start()));
+		std::apply([](auto&... task) { (task.result(), ...); }, tasks);
+
+		auto result = reveal(shares);
+		for (u64 row = 0; row < rows; ++row)
+		{
+			auto bits = oc::BitIterator(reinterpret_cast<u8*>(result[row].data()));
+			for (u64 col = 0; col < cols; ++col)
+			{
+				const auto lane = row * cols + col;
+				const auto expected = ((lane % 3 + (lane / 3) % 3) % 3) % 2;
+				if (*bits++ != expected)
+					throw RTE_LOC;
+			}
+		}
+		return std::array<u64, 4>{sockets[0].bytesSent(), sockets[1].bytesSent(),
+			correlations[0].bytesSent(), correlations[1].bytesSent()};
+	};
+	const auto streamingBytes = run(false);
+	if (run(true) != streamingBytes)
+		throw RTE_LOC;
+}
+
 void AltModWPrf_mod3_test(const oc::CLP& cmd)
 {
 

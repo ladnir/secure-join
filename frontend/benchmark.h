@@ -3,6 +3,13 @@
 
 namespace secJoin
 {
+    void LogStar_benchmark(const oc::CLP& cmd);
+    void RootMerge_benchmark(const oc::CLP& cmd);
+    void PiMedian_benchmark(const oc::CLP& cmd);
+    void QuickSort_benchmark(const oc::CLP& cmd);
+    void Merge_benchmark(const oc::CLP& cmd);
+    void ComparisonCounts_benchmark(const oc::CLP& cmd);
+
     void CorGen_benchmark(const oc::CLP& cmd);
     void Radix_benchmark(const oc::CLP& cmd);
     void OmJoin_benchmark(const oc::CLP& cmd);

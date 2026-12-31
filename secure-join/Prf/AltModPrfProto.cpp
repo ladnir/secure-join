@@ -3,6 +3,7 @@
 #include "AltModPrfProto.h"
 #include "secure-join/AggTree/PerfectShuffle.h"
 #include "mod3.h"
+#include <algorithm>
 #include <ranges>
 #include "macoro/async_scope.h"
 
@@ -315,6 +316,7 @@ namespace secJoin
 		mInputSize = size;
 		mKeyMode = keyMode;
 		mInputMode = inputMode;
+		mPipelineF4Corrections = ole.mGenState->mPipelineF4Corrections;
 		auto n128 = oc::roundUpTo(mInputSize, 128);
 
 		auto binary = binaryPart(keyShare);
@@ -1118,6 +1120,49 @@ namespace secJoin
 		if (u0.rows() != u1.rows() || u0.cols() != u1.cols() ||
 			out.rows() != u0.rows() || out.cols() != u0.cols())
 			throw RTE_LOC;
+
+		if (mPipelineF4Corrections)
+		{
+			// Use the submission's two-pass exchange. Each outgoing buffer is owned
+			// by the socket, so later corrections can be sent before replies arrive.
+			// Only the selected OT values and message lengths are needed on the
+			// return path. Copying these values releases the larger correlation batches.
+			oc::AlignedUnVector<block> selectedMasks(out.size());
+			std::vector<u64> counts;
+			counts.reserve(mMod2F4Req.batchCount());
+			for (u64 offset = 0; offset < out.size();)
+			{
+				F4BitOtRecv ots;
+				co_await mMod2F4Req.get(ots);
+				const u64 count = std::min<u64>(ots.mOts.size(), out.size() - offset);
+				counts.push_back(count);
+				std::copy_n(ots.mOts.begin(), count, selectedMasks.begin() + offset);
+				oc::AlignedUnVector<block> correction(2 * count);
+				for (u64 j = 0; j < count; ++j)
+				{
+					correction[2 * j] = u0.data()[offset + j] ^ ots.mChoiceLsb[j];
+					correction[2 * j + 1] = u1.data()[offset + j] ^ ots.mChoiceMsb[j];
+				}
+				co_await sock.send(std::move(correction));
+				offset += count;
+			}
+
+			oc::AlignedUnVector<block> reply;
+			u64 offset = 0;
+			for (const u64 count : counts)
+			{
+				reply.resize(2 * count);
+				co_await sock.recv(reply);
+				for (u64 j = 0; j < count; ++j)
+				{
+					out.data()[offset + j] = selectedMasks[offset + j] ^
+						(u0.data()[offset + j] & reply[2 * j]) ^
+						(u1.data()[offset + j] & reply[2 * j + 1]);
+				}
+				offset += count;
+			}
+			co_return;
+		}
 
 		F4BitOtRecv ots;
 		oc::AlignedUnVector<block> correction;

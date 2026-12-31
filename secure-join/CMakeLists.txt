@@ -36,6 +36,14 @@ set(SRCS
 
     "Sort/BitInjection.cpp"
     "Sort/RadixSort.cpp"
+    "Sort/QuickSort.cpp"
+    "Sort/BatcherMerge.cpp"
+    "Sort/PiLogStar.cpp"
+    "Sort/PackedLogStar.cpp"
+    "Sort/RootMerge.cpp"
+    "Sort/PiMedian.cpp"
+    "Sort/StableSecretExtract.cpp"
+    "AggTree/BatchPrefix.cpp"
     
     "AggTree/AggTree.cpp"
     "AggTree/Level.cpp"

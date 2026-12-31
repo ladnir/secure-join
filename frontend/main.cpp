@@ -10,8 +10,6 @@
 #include "cryptoTools/Common/Timer.h"
 #include "tests_cryptoTools/UnitTests.h"
 
-
-
 namespace secJoin
 {
     void buildMod3Table2();
@@ -20,19 +18,29 @@ namespace secJoin
 using namespace secJoin;
 
 int main(int argc, char** argv)
+try
 {
     oc::CLP clp(argc, argv);
 
-    if (!clp.isSet("u"))
-        clp.set("u");
-    
-
-    //buildMod3Table2();
-    //buildMod3Table4();
-
+    if (!clp.isSet("bench") && clp.isSet(std::vector<std::string>{"h", "help", "-help"}))
+    {
+        std::cout << "secJoinfrontend -u [test names] | -list\n"
+            << "secJoinfrontend -bench -logstar|-pimedian|-rootmerge|-shuffledquicksort [options]\n"
+            << "secJoinfrontend -bench -merge --method logstar|median|cube|sqrt|batcher|quick [options]\n"
+            << "secJoinfrontend -bench -comparison-counts --method logstar|median --n N\n"
+            << "Existing benchmarks: -bench -join|-radix|-CorGen|-OT|-f4|-AltMod|-AltModPerm\n"
+            << "Use a benchmark's --help for its options.\n";
+        return 0;
+    }
 
     if (clp.isSet("bench"))
     {
+        if (clp.isSet("logstar")) { LogStar_benchmark(clp); return 0; }
+        if (clp.isSet("rootmerge")) { RootMerge_benchmark(clp); return 0; }
+        if (clp.isSet("pimedian")) { PiMedian_benchmark(clp); return 0; }
+        if (clp.isSet("shuffledquicksort")) { QuickSort_benchmark(clp); return 0; }
+        if (clp.isSet("merge")) { Merge_benchmark(clp); return 0; }
+        if (clp.isSet("comparison-counts")) { ComparisonCounts_benchmark(clp); return 0; }
 
         if (clp.isSet("CorGen"))
         {
@@ -89,6 +97,7 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (!clp.isSet("u")) clp.set("u");
     oc::TestCollection tests;
     if(clp.isSet("cryptoTools"))
     {
@@ -97,4 +106,10 @@ int main(int argc, char** argv)
 
     tests += secJoin_Tests::Tests;
     return tests.runIf(clp) == oc::TestCollection::Result::failed ? 1 : 0;
+}
+
+catch (const std::exception& error)
+{
+    std::cerr << error.what() << std::endl;
+    return 1;
 }

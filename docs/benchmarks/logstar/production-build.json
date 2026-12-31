@@ -1,0 +1,52 @@
+{
+  "executable": "paper_benchmark_pool",
+  "sha256": "a3665405574f2743f609e4f31dc380913df3613ea34a72c3f14d6b25ba185731",
+  "source_sha256": {
+    "frontend/paper_benchmark.cpp": "fcc9c9652f4f17ba92c8507494a66ba53ba4325af25aae1980fbdd3a76d8ca8a",
+    "secure-join/Sort/PackedLogStar.cpp": "afc025d6b85e49502697c2cb328a2707a6c1fc4bbf92209a041eae4bda18afa6"
+  },
+  "objects_sha256": {
+    "paper_benchmark.o": "d4ed865da76a9b2cf7ec9c2188c9ed4960a16a7fcf90a15eb93f25b126195b20",
+    "PackedLogStar.o": "5e365c641a123450e16f0c2d491dbb2c8d01734c973240ded68d29ac07375190"
+  },
+  "dependency_commits": {
+    "libOTe": "1acd63e345d638aaebfabff0885dc269c8733873",
+    "cryptoTools": "f30c7e8d0b762c96bf5d42d50724c4c18db7d29e",
+    "coproto": "ded64cbc51c041ee534e5c34a5a81135af455ce7",
+    "macoro": "91fc6b42ff719c681713c6d9f7476b94fd822983",
+    "SPIN": "79d45b7feeabe4d9a8a0df3e6613665ed17fc8cf",
+    "libsodium": "778c9cf491fdeeef362512fb964db0943732f275",
+    "function2": "02ca99831de59c7c3a4b834789260253cace0ced",
+    "libdivide": "66190e9daa603cabe95d99f09fb79b5c186d0417"
+  },
+  "native_control_sha256": "dfa20226181ab01cf746645386428374c3998a52cddc30a83336cee90bbaab6e",
+  "archives": {
+    "build/secure-join/libsecureJoin.a": "abbd63e2105a948a01172e022327106fb98d94429fa8b521ec058f93adf937c4",
+    "build/libOTe/libOTe/liblibOTe.a": "440d682a2356aa6f5d5e30fe4c534d51653f3fd9588b613744c4b50180d9e3c5",
+    "build/libOTe/cryptoTools/cryptoTools/libcryptoTools.a": "d83d3fcc2726eef488f827dae6b7683de77845b8c6e6c06d4c9e4c7c9934d395",
+    "install/lib/libsodium.a": "1c4cf3e43e95a052e2582b194b9fc9e07daccb8cc3b4e736077b26f4b1704654",
+    "build/coproto/coproto/libcoproto.a": "1f60133390ea82ae73db041257132806d01e760136a97b04d87e7dd373b24261",
+    "install/lib/libboost_thread.a": "db6b5517621e42d28e4f3e29e358a97d16e57b58afb2c243c433987c1b7553aa",
+    "install/lib/libboost_atomic.a": "980a70c92b176acadd5ce1f723b0c9687ff7be31cc6b6faa908052bd3e6fdd71",
+    "install/lib/libboost_chrono.a": "a1bef441b8b0ed034380233d73fe810c33647ac1189f1b07c2d60a211e9e7861",
+    "install/lib/libboost_container.a": "f5913dcef18ef3c8973f56946a28ab32f07a19bb2f9084db7b6d1cb714e9a0a7",
+    "install/lib/libboost_date_time.a": "cc0f001d921fa32c9eb4632387975a5b221a124041413855e2072bd0a61fae5a",
+    "build/macoro/macoro/libmacoro.a": "ebec38ae29ac601a1e0af4fa971066515c0da32f5da1f90ca25b1166062963d8",
+    "install/lib/libspin.a": "cd08a10a38459c012f8e8a30be23da65cd6e2ccd7cecdcc0ce7f54dd4ab63f19"
+  },
+  "compiler_flags": [
+    "-DSECUREJOIN_PAPER_POOL",
+    "-DBOOST_ATOMIC_NO_LIB",
+    "-DBOOST_CHRONO_NO_LIB",
+    "-DBOOST_CONTAINER_NO_LIB",
+    "-DBOOST_DATE_TIME_NO_LIB",
+    "-DBOOST_THREAD_NO_LIB",
+    "-DCRYPTOTOOLS_EDWARDS25519_ASM=1",
+    "-march=native",
+    "-march=native",
+    "-O3",
+    "-DNDEBUG",
+    "-std=c++20",
+    "-mvaes"
+  ]
+}

@@ -2,7 +2,7 @@
 set(USER_NAME           )      
 set(TOKEN               )      
 set(GIT_REPOSITORY      "https://github.com/osu-crypto/libOTe.git")
-set(GIT_TAG             "047d68e50ca28e32e121631ce6846dcb9b5bda69")
+set(GIT_TAG             "1acd63e345d638aaebfabff0885dc269c8733873")
 set(DEP_NAME            libOTe)          
 set(CLONE_DIR "${SECUREJOIN_THIRDPARTY_CLONE_DIR}/${DEP_NAME}")
 #set(BUILD_DIR "${CLONE_DIR}/out/build/${SECUREJOIN_CONFIG}")
@@ -63,6 +63,13 @@ set(OC_THIRDPARTY_CLONE_DIR ${SECUREJOIN_THIRDPARTY_CLONE_DIR})
 set(ENABLE_ASAN ${SECUREJOIN_ENABLE_ASAN})
 set(ENABLE_BOOST ${SECUREJOIN_ENABLE_BOOST})
 set(OC_THIRDPARTY_INSTALL_PREFIX ${SECUREJOIN_THIRDPARTY_DIR})
+if(NOT DEFINED OC_THIRDPARTY_HINT)
+    set(OC_THIRDPARTY_HINT "${OC_THIRDPARTY_INSTALL_PREFIX}")
+endif()
+if(NOT APPLE)
+    # The Montgomery backend requires the libOTe fork of libsodium.
+    option(FETCH_SODIUM "Fetch the libsodium revision pinned by cryptoTools" ON)
+endif()
 set(LIBOTE_BUILD_DIR ${SECUREJOIN_BUILD_DIR})
 
 
