@@ -19,13 +19,13 @@ def capture(exe, out, digest, profile, method, seed):
     dest = out / f"{profile}-{method}-{seed}.json"
     if dest.exists():
         raise FileExistsError(dest)
-    opts = ["--method", method, "--n", "1048576", "--m", "1048576", "--bits", "32", "--seed", str(seed),
+    opts = ["--observe-phases", "--pool-threads", "2", "--method", method, "--n", "1048576", "--m", "1048576", "--bits", "32", "--seed", str(seed),
             "--concurrency", "2", "--noise", "stationary", "--batch-size", "1048576", "--shuffle-schedule", "pipelined"]
     if method == "logstar":
         opts += ["--block", "4"]
     run_id = uuid.uuid4().hex
     rec = dict(executable=str(exe), executable_sha256=digest, seed=seed, method=method, profile=profile,
-               run_id=run_id, command=[str(exe), *opts], host_before=host_state())
+               run_id=run_id, command=[str(exe), "-bench", "-merge", *opts], host_before=host_state())
     with observe(run_id, rec):
         rec["rows"], _ = timed_trial(exe, opts, profile, 1200)
     rec["host_after"] = host_state(rec["host_before"]["utc"])
@@ -52,6 +52,5 @@ if __name__ == "__main__":
     args.out.mkdir(parents=True, exist_ok=True)
     exe = args.exe.resolve(strict=True)
     sha = hashlib.sha256(exe.read_bytes()).hexdigest()
-    os.environ["LOGSTAR_REAL_POOL"] = "2"
     for method in (("logstar","batcher") if args.seed % 2 == 0 else ("batcher","logstar")):
         capture(exe, args.out, sha, args.profile, method, args.seed)

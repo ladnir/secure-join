@@ -1,3 +1,4 @@
+#include "benchmark.h"
 #include "secure-join/Sort/PiMedian.h"
 #include "coproto/Socket/LocalAsyncSock.h"
 #include "coproto/Socket/AsioSocket.h"
@@ -30,7 +31,7 @@ namespace
         u64 maxRows=u64(1)<<28;
         std::string method="batcher",pattern="random",seed="1",address="127.0.0.1:12123";
         int party=-1;
-        bool plan=false,selfTest=false,help=false,fullIndex=false;
+        bool plan=false,help=false,fullIndex=false;
     };
     u64 number(const std::string& s)
     {
@@ -57,18 +58,18 @@ namespace
     {u64 h=14695981039346656037ull;for(unsigned char c:s){h^=c;h*=1099511628211ull;}return h;}
     std::string quote(const std::string& s)
     {std::string out="\"";for(char c:s){if(c=='\\'||c=='\"')out+='\\';if(static_cast<unsigned char>(c)<32)throw std::invalid_argument("Control character in argument");out+=c;}return out+'\"';}
-    Options parse(int argc,char** argv)
+    Options parse(const oc::CLP& cmd)
     {
         Options o;
-        for(int i=1;i<argc;++i)
+        for (const auto& [key, values] : cmd.mKeyValues)
         {
-            std::string arg=argv[i];
+            if (key == "bench" || key == "pimedian") continue;
+            const std::string arg = "--" + (key.starts_with("-") ? key.substr(1) : key);
             if(arg=="--plan"){o.plan=true;continue;}
             if(arg=="--full-index"){o.fullIndex=true;continue;}
-            if(arg=="--self-test"){o.selfTest=true;continue;}
-            if(arg=="--help"||arg=="-h"){o.help=true;continue;}
-            if(i+1==argc)throw std::invalid_argument("Missing value for "+arg);
-            std::string v=argv[++i];
+            if(arg=="--help"||arg=="--h"){o.help=true;continue;}
+            if (values.size() != 1)throw std::invalid_argument("Missing value for "+arg);
+            const auto& v = values.front();
             if(arg=="--n")o.n=number(v);
             else if(arg=="--bits")o.bits=number(v);else if(arg=="--base-case")o.base=number(v);
             else if(arg=="--children")o.children=numbers(v);else if(arg=="--cube-blocks")o.cubes=numbers(v);
@@ -87,7 +88,6 @@ namespace
         o.m=o.n;
         if(o.batch<1024||o.batch>(u64(1)<<26)||(o.batch&(o.batch-1))||!o.concurrency||o.concurrency>1024)
             throw std::invalid_argument("Invalid correlation batch or concurrency");
-        if(o.selfTest&&o.party!=-1)throw std::invalid_argument("Self-test is local");
         return o;
     }
     template<class... T>void complete(T&&... tasks)
@@ -95,8 +95,7 @@ namespace
         auto result=macoro::sync_wait(macoro::when_all_ready(std::forward<T>(tasks)...));
         std::apply([](auto&... r){(r.result(),...);},result);
     }
-    template<class F>void rejects(F action)
-    {try{action();}catch(const std::exception&){return;}throw std::runtime_error("Expected rejection");}
+
     struct Data{std::vector<u64>x,y;std::vector<u32>expected;};
     Data dataset(const Options& o)
     {
@@ -202,12 +201,11 @@ namespace
         std::cout<<"]}"<<std::endl;
     }
     void execute(const Options& o,const BinMatrix& plainX,const BinMatrix& plainY,
-        const std::vector<u32>& expected,bool randomShares)
+        const std::vector<u32>& expected)
     {
         auto sockets=coproto::LocalAsyncSocket::makePair();
         PRNG prng[2]={PRNG(oc::sysRandomSeed()),PRNG(oc::sysRandomSeed())};
         BinMatrix x[2],y[2];x[0]=plainX;x[1].resize(o.m,o.bits);y[0].resize(o.n,o.bits);y[1]=plainY;
-        if(randomShares)
         {
             prng[0].get(x[1].data(),x[1].size());prng[0].get(y[0].data(),y[0].size());x[1].trim();y[0].trim();
             for(u64 i=0;i<plainX.size();++i)x[0](i)=plainX(i)^x[1](i);
@@ -221,56 +219,22 @@ namespace
         complete(cor[0].start(),cor[1].start(),p[0].prepare(sockets[0],prng[0]),p[1].prepare(sockets[1],prng[1]));
         complete(sockets[0].flush(),sockets[1].flush());
         auto online=Clock::now();Counters ready[2]={count(sockets[0]),count(sockets[1])};
-        if(randomShares)
-        {
-            BinMatrix bad(o.m+1,o.bits);
-            rejects([&]{complete(p[0].merge(bad,y[0],output[0],sockets[0],prng[0]));});
-        }
+
         complete(p[0].merge(x[0],y[0],output[0],sockets[0],prng[0]),p[1].merge(x[1],y[1],output[1],sockets[1],prng[1]));
         complete(sockets[0].flush(),sockets[1].flush());auto end=Clock::now();
         for(u64 party=0;party<2;++party){t.off[party]=difference(ready[party],before[party]);t.on[party]=difference(count(sockets[party]),ready[party]);}
         t.setup=elapsed(start,offline);t.offline=elapsed(offline,online);t.online=elapsed(online,end);t.wall=elapsed(start,end);
         verify(output[0],output[1],expected);
-        if(randomShares)
-        {
-            rejects([&]{complete(p[0].merge(x[0],y[0],output[0],sockets[0],prng[0]));});
-            rejects([&]{complete(p[0].prepare(sockets[0],prng[0]));});
-            rejects([&]{p[0].preprocess();});rejects([&]{p[0].init(o.n,o.bits,cor[0],parameters(o));});
-        }
+
         if(t.on[0].sent+t.on[1].sent<p[0].onlinePayloadBytes())throw std::runtime_error("Payload estimate exceeds measured bytes");
-        if(!randomShares)report(o,p[0],t);
+        report(o,p[0],t);
     }
-    void local(const Options& o,bool randomShares=false)
+    void local(const Options& o)
     {
         auto data=dataset(o);
-        execute(o,encode(data.x,o.bits),encode(data.y,o.bits),data.expected,randomShares);
+        execute(o,encode(data.x,o.bits),encode(data.y,o.bits),data.expected);
     }
-    void wide(const Options& o)
-    {
-        // Exercise every input bit, including comparisons decided above bit 64.
-        std::mt19937_64 rng(seed(o.seed));
-        std::vector<std::vector<u8>> x(o.m),y(o.n);
-        auto less=[](const auto& a,const auto& b)
-        {return std::lexicographical_compare(a.rbegin(),a.rend(),b.rbegin(),b.rend());};
-        for(auto* run:{&x,&y})
-        {
-            for(auto& key:*run)
-            {
-                key.resize((o.bits+7)/8);for(auto& byte:key)byte=rng();
-                if(o.bits%8)key.back()&=(1u<<(o.bits%8))-1;
-            }
-            run->back()=run->front();std::sort(run->begin(),run->end(),less);
-        }
-        y[0]=x[0];std::sort(y.begin(),y.end(),less);
-        BinMatrix a(o.m,o.bits),b(o.n,o.bits);
-        for(u64 i=0;i<o.m;++i)std::copy(x[i].begin(),x[i].end(),a[i].begin());
-        for(u64 i=0;i<o.n;++i)std::copy(y[i].begin(),y[i].end(),b[i].begin());
-        std::vector<u32> expected;u64 i=0,j=0;
-        while(i<o.m||j<o.n)
-            if(j==o.n||(i<o.m&&!less(y[j],x[i])))expected.push_back(i++);
-            else expected.push_back(o.m+j++);
-        execute(o,a,b,expected,true);
-    }
+
     void network(const Options& o)
     {
 #ifdef COPROTO_ENABLE_BOOST
@@ -309,92 +273,31 @@ namespace
         throw std::runtime_error("TCP support requires Boost");
 #endif
     }
-    void selfTest()
-    {
-        {
-            auto sockets=coproto::LocalAsyncSocket::makePair();PRNG prng(oc::sysRandomSeed());CorGenerator cor,mock;
-            cor.init(sockets[0].fork(),prng,0,2,1<<14,false);mock.init(sockets[0].fork(),prng,0,2,1<<14,true);
-            rejects([&]{PiMedian p;p.init(16,32,mock);});cor.mGenState->mDebug=true;
-            rejects([&]{PiMedian p;p.init(16,32,cor);});cor.mGenState->mDebug=false;
-            rejects([&]{PiMedian p;p.init(0,32,cor);});rejects([&]{PiMedian p;p.init(16,0,cor);});
-            rejects([&]{PiMedian p;p.init(16,257,cor);});
-            for(int which=0;which<7;++which)
-            {
-                PiMedianOptions p;
-                if(which==0)p.baseCase=3;else if(which==1)p.childSizes={3};else if(which==2)p.childSizes={64};
-                else if(which==3)p.cubeBlocks={3};else if(which==4)p.cubeBlocks={128};
-                else if(which==5)p.maxExpandedRows=16;else p.childSizes={8,4};
-                auto before=cor.mGenState->mNumOle;
-                rejects([&]{PiMedian protocol;protocol.init(64,32,cor,p);});
-                if(before!=cor.mGenState->mNumOle)throw std::runtime_error("Invalid schedule registered requests");
-            }
-        }
-        u64 count=0;
-        for(auto method:methods)for(auto pattern:patterns)for(u64 n:{1,3,8,17,32,65,128})
-        {
-            Options o;o.method=method;o.pattern=pattern;o.m=o.n=n;o.base=8;o.maxDepth=0;o.batch=1<<14;
-            o.bits=std::array<u64,4>{1,7,32,64}[count%4];o.fullIndex=count%3==0;local(o,true);++count;
-        }
-        for(auto method:methods)for(auto pattern:{"equal","duplicates","reverse-disjoint","random"})
-            for(auto block:{1,4,64})
-        {
-            Options o;o.method=method;o.pattern=pattern;o.m=o.n=64;o.base=4;o.maxDepth=0;o.children={16,4};o.cubes={u64(block),16};
-            o.bits=32;o.batch=1<<14;local(o,true);++count;
-        }
-        for(auto method:methods)for(auto bits:{65,127,256})
-        {Options o;o.method=method;o.pattern="wide_random";o.m=o.n=33;o.base=8;o.maxDepth=0;o.bits=bits;o.batch=1<<14;wide(o);++count;}
-        for(auto pattern:{"equal","duplicates","interleaved","reverse-disjoint"})
-        {
-            Options o;o.method="allpairs";o.pattern=pattern;o.m=o.n=1024;o.base=8;o.maxDepth=0;o.bits=32;o.batch=1<<16;
-            local(o,true);++count;
-        }
-        // One-element leaves, explicit automatic overrides, and the unpacked
-        // fallback for a large all-pairs leaf with only one SIMD instance.
-        for(auto method:methods)for(int variant=0;variant<4;++variant)
-        {
-            Options o;o.method=method;o.pattern="duplicates";o.m=o.n=variant==3?65:16;
-            o.base=variant==3?128:1;o.maxDepth=0;o.batch=1<<14;o.bits=32;
-            if(variant==0)o.children={1};else if(variant==1)o.children={8,4,2,1};
-            else if(variant==2){o.children={0,0};o.cubes={0,0};o.base=2;}
-            local(o,true);++count;
-        }
-        // Exercise the largest packed leaf circuit without a scaling run.
-        {Options o;o.method="allpairs";o.pattern="duplicates";o.m=o.n=4096;o.base=64;o.children={64};o.cubes={8};
-         o.bits=1;o.batch=1<<16;local(o,true);++count;}
-        // Practical two-level default, including its larger Batcher leaves.
-        for(auto pattern:{"random","duplicates","reverse-disjoint"})
-        {Options o;o.m=o.n=1024;o.pattern=pattern;o.batch=1<<16;local(o,true);++count;}
-        std::cout<<"{\"type\":\"self_test\",\"test\":\"pi_median_random_shares\",\"cases\":"<<count<<",\"passed\":true}"<<std::endl;
-    }
 
 }
-int main(int argc,char** argv)
+void secJoin::PiMedian_benchmark(const oc::CLP& cmd)
 {
-    try
+    auto o=parse(cmd);
+    if(o.help)
     {
-        auto o=parse(argc,argv);
-        if(o.help)
-        {
-            std::cout<<"pimedian --n N [--bits 32] [--base-case 16] [--max-depth 2] [--leaf batcher|bitonic|allpairs]\n"
-                <<"  [--children 256,32,8] [--cube-blocks 16,8,4] [--max-expanded-rows 268435456]\n"
-                <<"  [--full-index] (diagnostic: force global-index comparisons throughout)\n"
-                <<"  [--batch-size 1048576] [--concurrency 2] [--seed 1]\n"
-                <<"  [--pattern random|equal|disjoint|reverse-disjoint|interleaved|max|duplicates]\n"
-                <<"  [--party 0|1 --address 127.0.0.1:12123] [--plan] [--self-test]\n"
-                <<"Per-level zero/missing overrides select defaults. n is the size of EACH input list.\n"
-                <<"Default: at most two alignment levels, then Batcher leaves. --max-depth 0 removes the depth cap.\n"
-                <<"--plan registers a public schedule only; it runs no crypto or benchmarks.\n"
-                <<"Local/TCP executions use synthetic public inputs and fresh private randomness.\n"
-                <<"Output verification occurs after phase accounting. Self-test uses random XOR shares.\n";
-        }
-        else if(o.plan)
-        {
-            auto sockets=coproto::LocalAsyncSocket::makePair();PRNG prng(oc::sysRandomSeed());CorGenerator cor;PiMedian p;
-            cor.init(sockets[0].fork(),prng,0,o.concurrency,o.batch,false);p.init(o.n,o.bits,cor,parameters(o));
-            std::cout<<"{\"type\":\"public_schedule\"";schedule(o,p,&cor);std::cout<<"}"<<std::endl;
-        }
-        else if(o.selfTest)selfTest();else if(o.party<0)local(o);else network(o);
-        return 0;
+        std::cout<<"secJoinfrontend -bench -pimedian --n N [--bits 32] [--base-case 16] [--max-depth 2] [--leaf batcher|bitonic|allpairs]\n"
+            <<"  [--children 256,32,8] [--cube-blocks 16,8,4] [--max-expanded-rows 268435456]\n"
+            <<"  [--full-index] (diagnostic: force global-index comparisons throughout)\n"
+            <<"  [--batch-size 1048576] [--concurrency 2] [--seed 1]\n"
+            <<"  [--pattern random|equal|disjoint|reverse-disjoint|interleaved|max|duplicates]\n"
+            <<"  [--party 0|1 --address 127.0.0.1:12123] [--plan]\n"
+            <<"Per-level zero/missing overrides select defaults. n is the size of EACH input list.\n"
+            <<"Default: at most two alignment levels, then Batcher leaves. --max-depth 0 removes the depth cap.\n"
+            <<"--plan registers a public schedule only; it runs no crypto or benchmarks.\n"
+            <<"Local/TCP executions use synthetic public inputs and fresh private randomness.\n"
+            <<"Output verification occurs after phase accounting.\n";
     }
-    catch(const std::exception& e){std::cerr<<"pimedian: "<<e.what()<<std::endl;return 1;}
+    else if(o.plan)
+    {
+        auto sockets=coproto::LocalAsyncSocket::makePair();PRNG prng(oc::sysRandomSeed());CorGenerator cor;PiMedian p;
+        cor.init(sockets[0].fork(),prng,0,o.concurrency,o.batch,false);p.init(o.n,o.bits,cor,parameters(o));
+        std::cout<<"{\"type\":\"public_schedule\"";schedule(o,p,&cor);std::cout<<"}"<<std::endl;
+    }
+    else if(o.party<0)local(o);else network(o);
+    return;
 }

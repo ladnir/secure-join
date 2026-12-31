@@ -1,6 +1,6 @@
 # Stationary preprocessing for the six paper protocols
 
-The timed TCP parties run one Asio I/O thread and two worker threads each. Local executions and synchronous round audits run on one thread. All six protocols use fresh stationary SPIN correlations with a batch size of 1,048,576, two correlation workers and pipelined shuffle corrections. Packed Logstar requests its two permutation correlations first. With Boost enabled, the standard `paper_benchmark` target also supports the single-thread configuration.
+The timed TCP parties run one Asio I/O thread and two worker threads each. Local executions and synchronous round audits run on one thread. All six protocols use fresh stationary SPIN correlations with a batch size of 1,048,576, two correlation workers and pipelined shuffle corrections. Packed Logstar requests its two permutation correlations first for every library caller. The common runner is `secJoinfrontend -bench -merge`; `--pool-threads 0` selects a single-thread endpoint, and `--pool-threads 2` selects two workers. Scripts add these frontend arguments automatically, so `--exe` takes only the executable path.
 
 ## Build from a clean checkout
 
@@ -14,8 +14,8 @@ cmake -S . -B "$work/build" -G 'Unix Makefiles' -DCMAKE_BUILD_TYPE=Release \
   -DFETCH_AUTO=ON -DFETCH_LIBOTE=ON -DFETCH_SPIN=ON -DFETCH_SODIUM=ON \
   -DSECUREJOIN_ENABLE_BOOST=ON -DENABLE_VAES=ON \
   -DSECUREJOIN_THIRDPARTY_CLONE_DIR="$work/deps" -DSECUREJOIN_THIRDPARTY_DIR="$work/install" -DCMAKE_INSTALL_PREFIX="$work/install"
-cmake --build "$work/build" --parallel 4 --target paper_benchmark_pool
-exe="$work/build/frontend/paper_benchmark_pool"
+cmake --build "$work/build" --parallel 4 --target secJoinfrontend
+exe="$work/build/frontend/secJoinfrontend"
 digest=$(sha256sum "$exe" | cut -d' ' -f1)
 mkdir "$work/results"
 sudo --preserve-env=WSL_INTEROP python3 "$study/validate.py" --exe "$exe" --sha256 "$digest" --out "$work/results"
@@ -33,12 +33,13 @@ sudo python3 scripts/run_paper_benchmarks.py --exe "$exe" --noise stationary \
   --out "$work/linux-measurements.jsonl"
 ```
 
-The same dependency pins support the regular-noise control. Build the ordinary target and run the same public schedules in fresh sessions with its single-thread endpoint and send-ahead shuffle corrections.
+The same executable supports the regular-noise control. Run the same public schedules in fresh sessions with a single-thread endpoint and send-ahead shuffle corrections.
 
 ```bash
-cmake --build "$work/build" --parallel 4 --target paper_benchmark
-sudo python3 scripts/run_paper_benchmarks.py --exe "$work/build/frontend/paper_benchmark" \
-  --noise regular --batch-size 1048576 --shuffle-schedule pipelined --out "$work/regular-measurements.jsonl"
+cmake --build "$work/build" --parallel 4 --target secJoinfrontend
+sudo python3 scripts/run_paper_benchmarks.py --exe "$work/build/frontend/secJoinfrontend" \
+  --noise regular --batch-size 1048576 --shuffle-schedule pipelined --network-pool-threads 0 \
+  --out "$work/regular-measurements.jsonl"
 ```
 
 ## Public schedules and provenance
@@ -92,16 +93,16 @@ python3 "$study/check_native.py"
 | 1000 | Batcher | 67.446 | 78.448 | 145.895 |
 | 1001 | Batcher | 68.277 | 79.255 | 147.532 |
 
-The two-seed arithmetic means for preprocessing were 142.295 s and 67.862 s. To run new phase-bracketed observations from a clean checkout, build the QPC target and choose a fresh output directory.
+The two-seed arithmetic means for preprocessing were 142.295 s and 67.862 s. To run new phase-bracketed observations from a clean checkout, build the main executable and choose a fresh output directory. The script enables its Linux `--observe-phases` mode at runtime.
 
 ```bash
-cmake --build "$work/build" --parallel 4 --target paper_benchmark_pool_qpc
+cmake --build "$work/build" --parallel 4 --target secJoinfrontend
 for seed in 1000 1001; do
   sudo --preserve-env=WSL_INTEROP python3 "$study/run_native.py" \
-    --exe "$work/build/frontend/paper_benchmark_pool_qpc" --out "$work/native" --seed "$seed"
+    --exe "$work/build/frontend/secJoinfrontend" --out "$work/native" --seed "$seed"
 done
 ```
 
 The [original control build record](native-control/build.json) identifies the measured ELF, its two instrumented source files and the linked archives. The [source patch](native-control/anchor.patch) against the release's two C++ files reconstructs the original instrumented source. The [production build record](production-build.json) identifies the uninstrumented executable used for the grid. The native control records contain aggregate costs, public seeds, phase events and observer brackets.
 
-The production record preserves the source hashes from measurement time. Since that run, the only change to `frontend/paper_benchmark.cpp` is the include path for `clock_probe.hpp`, which now sits beside the runner. The control patch accounts for the new path.
+The production record, source patch, hashes, and raw command lines preserve the original standalone benchmark at PR commit `1276da5f85e6c7bd1911d58ed1d4c6203779a73a`. They are historical provenance, not build instructions for the current tree. The runner now lives in `frontend/merge_benchmark.cpp` and calls the same library as every other frontend mode. Rebuild `secJoinfrontend` and collect fresh measurements for the current implementation; do not reuse an archived executable checksum.

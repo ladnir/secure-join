@@ -116,7 +116,7 @@ def capture(exe, digest, job, now, hz):
             row["audit_paging_allowed"] = bool(row["peak_sampled_swap_kib"])
         check_spin_times(row)
         row.update(shape=cfg["shape"],profile=transport,repeat=repeat,trial_id=trial_id,executable_sha256=digest,
-                   command=[str(exe),*opts],utc=end["utc"])
+                   command=[str(exe), "-bench", "-merge", *opts],utc=end["utc"])
     return dict(rows=rows, start=start,end=end, windows_qpc_frequency=hz, guest_raw_outer_s=elapsed, windows_qpc_outer_s=outer)
 
 def main():

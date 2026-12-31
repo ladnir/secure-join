@@ -1,3 +1,4 @@
+#include "benchmark.h"
 #include "secure-join/Sort/QuickSort.h"
 #include "coproto/Socket/LocalAsyncSock.h"
 #include "coproto/Socket/AsioSocket.h"
@@ -24,7 +25,7 @@ namespace
         u64 n=128,bits=32,terminal=8,reserve=0,pivots=1,batch=1<<16,concurrency=2,seed=1,left=~u64(0);
         int party=-1;
         std::string pattern="random",address="127.0.0.1:12124";
-        bool plan=false,selfTest=false,help=false;
+        bool plan=false,help=false;
     };
     QuickSortOptions parameters(const Options& o){return {o.terminal,o.reserve,o.pivots};}
     u64 number(const std::string& s)
@@ -34,17 +35,17 @@ namespace
         if(end!=s.size())throw std::invalid_argument("Invalid integer: "+s);
         return v;
     }
-    Options parse(int argc,char** argv)
+    Options parse(const oc::CLP& cmd)
     {
         Options o;
-        for(int i=1;i<argc;++i)
+        for (const auto& [key, values] : cmd.mKeyValues)
         {
-            std::string arg=argv[i];
+            if (key == "bench" || key == "shuffledquicksort") continue;
+            const std::string arg = "--" + (key.starts_with("-") ? key.substr(1) : key);
             if(arg=="--plan"){o.plan=true;continue;}
-            if(arg=="--self-test"){o.selfTest=true;continue;}
-            if(arg=="--help"||arg=="-h"){o.help=true;continue;}
-            if(i+1==argc)throw std::invalid_argument("Missing value for "+arg);
-            std::string v=argv[++i];
+            if(arg=="--help"||arg=="--h"){o.help=true;continue;}
+            if (values.size() != 1)throw std::invalid_argument("Missing value for "+arg);
+            const auto& v = values.front();
             if(arg=="--n")o.n=number(v);else if(arg=="--bits")o.bits=number(v);
             else if(arg=="--terminal")o.terminal=number(v);else if(arg=="--reserve")o.reserve=number(v);
             else if(arg=="--pivots")o.pivots=number(v);
@@ -59,7 +60,6 @@ namespace
         if(std::find(patterns.begin(),patterns.end(),o.pattern)==patterns.end())throw std::invalid_argument("Unknown pattern");
         if(o.batch<1024||o.batch>(1<<26)||o.batch%256||!o.concurrency||o.concurrency>1024)
             throw std::invalid_argument("Invalid correlation batch/concurrency");
-        if(o.selfTest&&o.party!=-1)throw std::invalid_argument("Self-test is local");
         return o;
     }
     template<class... T>void complete(T&&... tasks)
@@ -67,8 +67,7 @@ namespace
         auto result=macoro::sync_wait(macoro::when_all_ready(std::forward<T>(tasks)...));
         std::apply([](auto&... r){(r.result(),...);},result);
     }
-    template<class F>void rejects(F action)
-    {try{action();}catch(const std::exception&){return;}throw std::runtime_error("Expected rejection");}
+
     void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
     double elapsed(Clock::time_point a,Clock::time_point b)
     {return std::chrono::duration<double,std::milli>(b-a).count();}
@@ -133,7 +132,7 @@ namespace
             <<",\"offline_sent_bytes\":"<<offBytes<<",\"online_sent_bytes_including_refills\":"<<onBytes
             <<",\"byte_counter_scope\":\""<<(o.party<0?"both_parties":"this_party")<<"\"}"<<std::endl;
     }
-    void local(const Options& o,bool test=false,bool oddPool=false)
+    void local(const Options& o)
     {
         auto d=dataset(o);auto sockets=coproto::LocalAsyncSocket::makePair();
         PRNG prng[2]={PRNG(oc::sysRandomSeed()),PRNG(oc::sysRandomSeed())};
@@ -142,27 +141,18 @@ namespace
         // Intentionally leave unused high bits dirty; the protocol must ignore
         // them, including at widths immediately above/below powers of two.
         for(u64 i=0;i<keys[0].size();++i)keys[0](i)^=keys[1](i);
-        CorGenerator cor[2];QuickSort p[2];AdditivePerm out[2];BinOleRequest unused[2];
+        CorGenerator cor[2];QuickSort p[2];AdditivePerm out[2];
         for(u64 role=0;role<2;++role)
         {
             cor[role].init(sockets[role].fork(),prng[role],role,o.concurrency,o.batch,false);
-            if(oddPool){unused[role]=cor[role].binOleRequest(128);unused[role].start();}
             p[role].init(o.n,o.bits,cor[role],parameters(o));p[role].preprocess();
         }
-        if(test)
-        {
-            rejects([&]{complete(p[0].sort(keys[0],out[0],sockets[0]));});
-            rejects([&]{p[0].preprocess();});
-        }
+
         auto begin=Clock::now();auto before=sockets[0].bytesSent()+sockets[1].bytesSent();
         complete(cor[0].start(),cor[1].start(),p[0].prepare(sockets[0],prng[0]),p[1].prepare(sockets[1],prng[1]));
         complete(sockets[0].flush(),sockets[1].flush());
         auto ready=Clock::now();auto prepared=sockets[0].bytesSent()+sockets[1].bytesSent();
-        if(test)
-        {
-            BinMatrix bad(o.n+1,o.bits);
-            rejects([&]{complete(p[0].sort(bad,out[0],sockets[0]));});
-        }
+
         complete(apply(p[0],keys[0],out[0],sockets[0],o.left),apply(p[1],keys[1],out[1],sockets[1],o.left));
         complete(sockets[0].flush(),sockets[1].flush());auto end=Clock::now();
         auto online=sockets[0].bytesSent()+sockets[1].bytesSent()-prepared;
@@ -172,12 +162,8 @@ namespace
         require(online>=a.onlinePayloadBytes+a.refillSentBytes+b.refillSentBytes,"Application payload exceeds transport count");
         require(a.onlinePayloadBytes==p[0].plan().shufflePayloadBytes+a.paddedAnds/2+a.openingPayloadBytes,"Incorrect payload formula");
         if(o.n>1&&o.reserve==1&&o.n>128)require(a.refills>0,"Forced refill was not exercised");
-        if(test)
-        {
-            rejects([&]{complete(p[0].sort(keys[0],out[0],sockets[0]));});
-            rejects([&]{complete(p[0].prepare(sockets[0],prng[0]));});
-        }
-        else report(o,p[0],elapsed(begin,ready),elapsed(ready,end),prepared-before,online);
+
+        report(o,p[0],elapsed(begin,ready),elapsed(ready,end),prepared-before,online);
     }
     void network(const Options& o)
     {
@@ -209,68 +195,22 @@ namespace
         throw std::runtime_error("TCP support requires Boost");
 #endif
     }
-    void selfTest()
-    {
-        {
-            QuickSort p;rejects([&]{p.preprocess();});rejects([&]{p.stats();});
-            rejects([]{QuickSort::plan(10,0);});rejects([]{QuickSort::plan(10,4097);});
-            rejects([]{QuickSort::plan(~u32(0),32);});rejects([]{QuickSort::plan(10,32,{1,0});});
-            rejects([]{QuickSort::plan(10,32,{33,0});});rejects([]{QuickSort::plan(10,32,{8,~u64(0)});});
-            auto sockets=coproto::LocalAsyncSocket::makePair();PRNG prng(oc::sysRandomSeed());CorGenerator cor;
-            rejects([&]{p.init(10,32,cor);});
-            cor.init(sockets[0].fork(),prng,0,2,16384,true);rejects([&]{p.init(10,32,cor);});
-            cor.mGenState->mMock=false;cor.mGenState->mDebug=true;rejects([&]{p.init(10,32,cor);});
-        }
-        // Independently compute expectation by the full recurrence, including
-        // all-pairs boundary cases, and compare to the public closed form.
-        for(u64 t:{2,3,8,16,32})
-        {
-            double sum=0;
-            for(u64 n=0;n<300;++n)
-            {
-                double e=n<=t?double(n)*(n? n-1:0)/2:n-1+2*sum/n;
-                require(std::abs(QuickSort::plan(n,32,{t,0}).expectedComparisons-e)<1e-7,"Wrong comparison expectation");sum+=e;
-            }
-        }
-        u64 count=0;
-        for(auto pattern:patterns)for(u64 n:{0,1,2,3,7,8,9,17,33,65,129})
-        {
-            Options o;o.n=n;o.pattern=pattern;o.batch=16384;
-            o.bits=std::array<u64,8>{1,7,8,31,32,64,127,128}[count%8];
-            o.terminal=std::array<u64,4>{2,8,16,32}[count%4];o.seed=++count;local(o,true);
-        }
-        for(u64 bits:{2,9,33,63,65,129,256})
-        {Options o;o.n=35;o.bits=bits;o.batch=16384;o.seed=++count;local(o,true);}
-        for(u64 left:{0,1,7,64,129})
-        {Options o;o.n=129;o.left=left;o.pattern="duplicates";o.batch=16384;local(o,true);++count;}
-        // Force repeated reserve exhaustion and uneven backend request offsets.
-        for(bool odd:{false,true})
-        {Options o;o.n=257;o.bits=7;o.terminal=8;o.reserve=1;o.batch=1024;local(o,true,odd);++count;}
-        {Options o;o.n=33;o.bits=128;o.batch=1024;local(o,true,true);++count;}
-        for(auto pattern:patterns)for(u64 n:{3,4,9,65,257})
-        {Options o;o.n=n;o.bits=count%2?7:128;o.pivots=3;o.terminal=count%2?2:8;o.pattern=pattern;o.batch=16384;local(o,true);++count;}
-        std::cout<<"{\"type\":\"self_test\",\"protocol\":\"shuffled_quicksort\",\"real_crypto_cases\":"<<count
-            <<",\"passed\":true}"<<std::endl;
-    }
+
 }
 
-int main(int argc,char** argv)
+void secJoin::QuickSort_benchmark(const oc::CLP& cmd)
 {
-    try
-    {
-        auto o=parse(argc,argv);
-        if(o.help)
-            std::cout<<"shuffledquicksort --n TOTAL_ROWS [--bits 32] [--terminal 8] [--reserve 0] [--pivots 1|3]\n"
-                <<"  [--left LEFT_ROWS] [--pattern random|equal|duplicates|sorted|reverse|max]\n"
-                <<"  [--batch-size 65536] [--concurrency 2] [--seed 1]\n"
-                <<"  [--party 0|1 --address 127.0.0.1:12124] [--plan] [--self-test]\n"
-                <<"n is TOTAL rows. --left tests merging sorted runs of sizes left and n-left.\n"
-                <<"--plan computes public costs only; actual depth depends on a private shuffle.\n"
-                <<"Development runs use synthetic data, private crypto randomness and output verification.\n";
-        else if(o.plan)
-        {auto p=QuickSort::plan(o.n,o.bits,parameters(o));std::cout<<std::setprecision(15)<<"{\"type\":\"public_plan\"";publicFields(o,p);std::cout<<"}"<<std::endl;}
-        else if(o.selfTest)selfTest();else if(o.party<0)local(o);else network(o);
-        return 0;
-    }
-    catch(const std::exception& e){std::cerr<<"shuffledquicksort: "<<e.what()<<std::endl;return 1;}
+    auto o=parse(cmd);
+    if(o.help)
+        std::cout<<"secJoinfrontend -bench -shuffledquicksort --n TOTAL_ROWS [--bits 32] [--terminal 8] [--reserve 0] [--pivots 1|3]\n"
+            <<"  [--left LEFT_ROWS] [--pattern random|equal|duplicates|sorted|reverse|max]\n"
+            <<"  [--batch-size 65536] [--concurrency 2] [--seed 1]\n"
+            <<"  [--party 0|1 --address 127.0.0.1:12124] [--plan]\n"
+            <<"n is TOTAL rows. --left tests merging sorted runs of sizes left and n-left.\n"
+            <<"--plan computes public costs only; actual depth depends on a private shuffle.\n"
+            <<"Development runs use synthetic data, private crypto randomness and output verification.\n";
+    else if(o.plan)
+    {auto p=QuickSort::plan(o.n,o.bits,parameters(o));std::cout<<std::setprecision(15)<<"{\"type\":\"public_plan\"";publicFields(o,p);std::cout<<"}"<<std::endl;}
+    else if(o.party<0)local(o);else network(o);
+    return;
 }

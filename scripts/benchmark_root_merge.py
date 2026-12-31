@@ -52,7 +52,7 @@ def payload(plan):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=pathlib.Path, default=pathlib.Path('out/build/linux/frontend/rootmerge'))
+    parser.add_argument('--exe', type=pathlib.Path, default=pathlib.Path('out/build/linux/frontend/secJoinfrontend'))
     parser.add_argument('--out', type=pathlib.Path, required=True)
     parser.add_argument('--min-log', type=int, default=10)
     parser.add_argument('--max-log', type=int, default=20)
@@ -95,7 +95,7 @@ def main():
                     candidates = [default] if args.default_block else sorted({max(1, default//4), max(1, default//2), default, min(n, default*2)})
                     plans = []
                     for b in candidates:
-                        command = [str(exe), *opts, '--block', str(b), '--plan']
+                        command = [str(exe), "-bench", "-rootmerge", *opts, '--block', str(b), '--plan']
                         row = json.loads(subprocess.run(command, check=True, capture_output=True, text=True, timeout=args.timeout).stdout)
                         row.update(type='parameter_candidate', executable_sha256=sha,
                                    estimated_payload_bytes=payload(row), command=command)
@@ -123,13 +123,13 @@ def main():
                             opts = ['--method', method, '--m', str(m), '--n', str(n),
                                     '--block', str(block), '--seed', str(repeat), *common]
                             print(profile, lg, shape, repeat, method, 'block', block, flush=True)
-                            measured = trial(exe, opts, profile, args.timeout)
+                            measured = trial(exe, opts, profile, args.timeout, mode="rootmerge")
                             trial_id = uuid.uuid4().hex
                             for row in measured:
                                 if not row['verified'] or not row['real_crypto'] or row.get('peak_sampled_swap_kib', 0):
                                     raise RuntimeError('invalid, mock, or swapped measurement')
                                 row.update(shape=shape, profile=profile, repeat=repeat, trial_id=trial_id,
-                                           executable_sha256=sha, command=[str(exe), *opts],
+                                           executable_sha256=sha, command=[str(exe), "-bench", "-rootmerge", *opts],
                                            measured_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
                                 save(row)
                             print('offline_ms', max(r['offline_ms'] for r in measured),

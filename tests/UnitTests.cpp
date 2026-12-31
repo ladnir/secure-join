@@ -1,4 +1,5 @@
 #include "UnitTests.h"
+#include "Merge_Tests.h"
 
 #include "LowMCPerm_Test.h"
 #include "ComposedPerm_Test.h"
@@ -16,6 +17,7 @@
 
 #include "AggTree_Tests.h"
 #include "BatchPrefix_Tests.h"
+#include "StableSecretExtract_Tests.h"
 #include "OmJoin_Test.h"
 #include "CorGenerator_Test.h"
 #include "GroupBy_Test.h"
@@ -29,6 +31,14 @@ namespace secJoin_Tests
     oc::TestCollection Tests(
         [](oc::TestCollection& t)
         {
+
+            t.add("MergeComparison_Test", MergeComparison_Test);
+            t.add("BatcherMerge_Test", BatcherMerge_Test);
+            t.add("PiLogStar_Parameters_Test", PiLogStar_Parameters_Test);
+            t.add("PiLogStar_Test", PiLogStar_Test);
+            t.add("RootMerge_Test", RootMerge_Test);
+            t.add("PiMedian_Test", PiMedian_Test);
+            t.add("QuickSort_Test", QuickSort_Test);
 
             t.add("BatchPrefix_Test                             ", BatchPrefix_Test);
             t.add("StableSecretExtract_Test                     ", StableSecretExtract_Test);

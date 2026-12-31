@@ -149,11 +149,11 @@ Follow the [Linux build instructions](../README.md#build-on-linux) with
 Boost enabled for TCP. From the repository root, run the following checks.
 
 ```bash
-ctest --test-dir out/build/linux -R asymmetric_merge_real_crypto --output-on-failure
+out/build/linux/frontend/secJoinfrontend -u RootMerge_Test
 
 # Compare the cube-root merge and Batcher on the same dimensions.
-out/build/linux/frontend/rootmerge --method cube --m 16 --n 4096 --block 16
-out/build/linux/frontend/rootmerge --method batcher --m 16 --n 4096
+out/build/linux/frontend/secJoinfrontend -bench -rootmerge --method cube --m 16 --n 4096 --block 16
+out/build/linux/frontend/secJoinfrontend -bench -rootmerge --method batcher --m 16 --n 4096
 
 # Record a small local sweep in a new output file.
 python3 scripts/benchmark_root_merge.py --min-log 10 --max-log 12 --out out/root-scaling.jsonl

@@ -27,7 +27,7 @@ def main():
             pool=0 if profile=="local" else 2
             opts=[*cfg["options"],"--pool-threads",str(pool),"--seed","1000"]
             if audit: opts.append("--audit-rounds")
-            rows=trial(args.exe,opts,profile,150)
+            rows=trial(args.exe,opts,profile,150,mode="merge")
             assert all(r["verified"] and r["real_crypto"] and r["cold_session"] and not r["peak_sampled_swap_kib"] and
                 r["phase_clock"]=="CLOCK_MONOTONIC_RAW" and r["os_threads"]==1+pool and r["worker_pool_threads"]==pool and
                 r["batch_size"]==N and r["noise_mode"]=="stationary" and not r.get("refills",0) for r in rows)

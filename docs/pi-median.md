@@ -207,22 +207,22 @@ Follow the [Linux build instructions](../README.md#build-on-linux) with
 Boost enabled for the TCP tests. Run these commands from the repository root.
 
 ```bash
-ctest --test-dir out/build/linux -R pi_median_real_crypto --output-on-failure
+out/build/linux/frontend/secJoinfrontend -u PiMedian_Test
 python3 tests/pi_median_reference.py
 python3 scripts/check_pi_median.py
 
 # Inspect the million-key schedule without generating correlations.
-out/build/linux/frontend/pimedian --n 1048576 --plan
+out/build/linux/frontend/secJoinfrontend -bench -pimedian --n 1048576 --plan
 
 # Plan uncapped recursion with all-pairs leaves.
-out/build/linux/frontend/pimedian --n 1048576 --max-depth 0 --leaf allpairs --plan
+out/build/linux/frontend/secJoinfrontend -bench -pimedian --n 1048576 --max-depth 0 --leaf allpairs --plan
 
 # Override public block sizes.
-out/build/linux/frontend/pimedian --n 1024 --base-case 8 \
+out/build/linux/frontend/secJoinfrontend -bench -pimedian --n 1024 --base-case 8 \
   --children 64,8 --cube-blocks 16,8 --plan
 
 # Run a small synthetic merge and verify its output.
-out/build/linux/frontend/pimedian --n 65 --leaf allpairs --base-case 8 \
+out/build/linux/frontend/secJoinfrontend -bench -pimedian --n 65 --leaf allpairs --base-case 8 \
   --pattern duplicates --batch-size 16384
 ```
 

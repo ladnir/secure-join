@@ -1,4 +1,5 @@
-// Benchmark runner for the paper's six merge protocols.
+#include "benchmark.h"
+// Common benchmark runner for the merge protocols.
 // Round audits use synchronous message waves, independently of timed TCP runs.
 #include "secure-join/Sort/PiLogStar.h"
 #include "secure-join/Sort/PiMedian.h"
@@ -15,45 +16,46 @@
 #include "macoro/thread_pool.h"
 #include <ctime>
 #include <system_error>
-#ifdef SECUREJOIN_PAPER_QPC
+#ifdef __linux__
 #include "clock_probe.hpp"
 #endif
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <random>
+#ifdef __linux__
 #include <sys/resource.h>
-
-using namespace secJoin;
-// Network endpoints in the stationary study each use two workers and an I/O thread.
-#ifdef SECUREJOIN_PAPER_POOL
-constexpr unsigned networkWorkers = 2;
-#else
-constexpr unsigned networkWorkers = 0;
 #endif
 
-#if defined(SECUREJOIN_PAPER_POOL) && !defined(SECUREJOIN_PAPER_QPC)
+namespace {
+using namespace secJoin;
+bool observePhases = false;
 struct Clock {
-    using time_point = std::chrono::time_point<Clock, std::chrono::nanoseconds>;
+    using time_point = std::chrono::steady_clock::time_point;
     static time_point now() {
-        timespec ts{};
-        if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) != 0)
-            throw std::system_error(errno, std::generic_category(), "clock_gettime");
-        return time_point(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
+#ifdef __linux__
+        if (!observePhases) {
+            timespec ts{};
+            if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) != 0)
+                throw std::system_error(errno, std::generic_category(), "clock_gettime");
+            return time_point(std::chrono::duration_cast<time_point::duration>(
+                std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec)));
+        }
+#endif
+        return std::chrono::steady_clock::now();
     }
 };
-constexpr auto phaseClockName = "CLOCK_MONOTONIC_RAW";
-#else
-using Clock = std::chrono::steady_clock;
-constexpr auto phaseClockName = "steady_clock";
+const char* phaseClockName() {
+#ifdef __linux__
+    if (!observePhases) return "CLOCK_MONOTONIC_RAW";
 #endif
-
+    return "steady_clock";
+}
 Clock::time_point phaseTime([[maybe_unused]] const char* name) {
-#ifdef SECUREJOIN_PAPER_QPC
-    return phase_probe::paper_time(name);
-#else
-    return Clock::now();
+#ifdef __linux__
+    if (observePhases) return phase_probe::sampleTime(name);
 #endif
+    return Clock::now();
 }
 struct Options {
     std::string method="logstar", address="127.0.0.1:12123", leaf="batcher", pattern="random";
@@ -62,7 +64,7 @@ struct Options {
     std::string shuffleSchedule="streaming";
     std::vector<u64> children,cubes;
     unsigned poolThreads=0;
-    int party=-1; bool audit=false;
+    int party=-1; bool audit=false, help=false, observe=false;
 };
 u64 integer(const std::string& v) {
     std::size_t end=0; if(v.empty()||v[0]=='-')throw std::invalid_argument("Expected unsigned integer");
@@ -72,13 +74,17 @@ std::vector<u64> numbers(const std::string& v) {
     std::vector<u64> r;std::size_t a=0;
     do {auto b=v.find(',',a);r.push_back(integer(v.substr(a,b-a)));if(b==std::string::npos)break;a=b+1;}while(true);return r;
 }
-Options parse(int argc,char** argv) {
+Options parse(const oc::CLP& cmd) {
     Options o;
     std::optional<u64> batchOverride, requestedWorkers;
-    for(int i=1;i<argc;++i) {
-        std::string k=argv[i]; if(k=="--audit-rounds"){o.audit=true;continue;}
-        if(i+1==argc)throw std::invalid_argument("Missing argument");
-        std::string v=argv[++i];
+    for (const auto& [key, values] : cmd.mKeyValues) {
+        if (key == "bench" || key == "merge") continue;
+        const auto k = "--" + (key.starts_with("-") ? key.substr(1) : key);
+        if(k=="--audit-rounds"){o.audit=true;continue;}
+        if(k=="--observe-phases"){o.observe=true;continue;}
+        if(k=="--help" || k=="--h"){o.help=true;continue;}
+        if(values.size()!=1)throw std::invalid_argument("Expected one value for " + k);
+        const auto& v=values.front();
         if(k=="--method")o.method=v;else if(k=="--address")o.address=v;else if(k=="--leaf")o.leaf=v;else if(k=="--pattern")o.pattern=v;
         else if(k=="--m")o.m=integer(v);else if(k=="--n")o.n=integer(v);else if(k=="--bits")o.bits=integer(v);
         else if(k=="--block")o.block=integer(v);else if(k=="--base-case")o.base=integer(v);else if(k=="--max-depth")o.depth=integer(v);
@@ -98,9 +104,13 @@ Options parse(int argc,char** argv) {
         else if(k=="--party"){if(v!="0"&&v!="1")throw std::invalid_argument("Party must be 0/1");o.party=integer(v);}
         else throw std::invalid_argument("Unknown option: "+k);
     }
-    const u64 workers = requestedWorkers.value_or(o.party < 0 ? 0 : networkWorkers);
-    if (workers != 0 && (workers != networkWorkers || o.party < 0))
-        throw std::invalid_argument("Two workers require a pooled network endpoint");
+    const u64 workers = requestedWorkers.value_or(o.party < 0 ? 0 : 2);
+    if (workers > 1024 || (workers && o.party < 0))
+        throw std::invalid_argument("Worker pools require a network endpoint and at most 1024 threads");
+    if (o.observe && o.party < 0) throw std::invalid_argument("Phase observation requires a network endpoint");
+#ifndef __linux__
+    if (o.observe) throw std::invalid_argument("Phase observation requires Linux");
+#endif
     o.poolThreads = static_cast<unsigned>(workers);
     o.batch=batchOverride.value_or(CorGenerator::defaultBatchSize(o.noise));
     if(!o.m||o.m>o.n||o.n>(1ull<<24)||o.bits<1||o.bits>64||o.batch<1024||o.batch>(1ull<<26)||o.batch%256||!o.concurrency)
@@ -165,20 +175,23 @@ double ms(Clock::time_point a,Clock::time_point b){return std::chrono::duration<
 struct Measurement {double setup=0,generatorInit=0,offline=0,online=0;u64 offBytes=0,onBytes=0,offRounds=0,onRounds=0;};
 void report(const Options& o,const Protocol& p,const Measurement& t) {
     const unsigned workers = o.poolThreads;
-    rusage r{};getrusage(RUSAGE_SELF,&r);
+    u64 peakRss = 0;
+#ifdef __linux__
+    rusage r{};getrusage(RUSAGE_SELF,&r);peakRss=r.ru_maxrss;
+#endif
     std::cout<<std::fixed<<std::setprecision(3)<<"{\"type\":\""<<(o.audit?"round_audit":"benchmark")<<"\",\"method\":\""<<o.method
         <<"\",\"m\":"<<o.m<<",\"n\":"<<o.n<<",\"key_bits\":"<<o.bits<<",\"party\":"<<o.party
-        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":"<<(1+workers)<<",\"worker_pool_threads\":"<<workers<<",\"phase_clock\":\""<<phaseClockName<<"\""<<",\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
+        <<",\"real_crypto\":true,\"verified\":true,\"os_threads\":"<<(1+workers)<<",\"worker_pool_threads\":"<<workers<<",\"phase_clock\":\""<<phaseClockName()<<"\""<<",\"transport_revision\":\"separate-streams\",\"seed\":"<<o.seed<<",\"batch_size\":"<<o.batch
         <<",\"correlation_backend\":\"spin\",\"noise_mode\":\"" << (o.noise==oc::SdNoiseDistribution::Stationary?"stationary":"regular")
         <<"\",\"shuffle_schedule\":\""<<o.shuffleSchedule
         <<"\",\"cold_session\":true,\"generator_init_ms\":"<<t.generatorInit<<",\"setup_plus_offline_ms\":"<<(t.setup+t.offline)
         <<",\"correlation_concurrency\":"<<o.concurrency<<",\"setup_ms\":"<<t.setup<<",\"offline_ms\":"<<t.offline<<",\"online_ms\":"<<t.online
-        <<",\"offline_sent_bytes\":"<<t.offBytes<<",\"online_sent_bytes\":"<<t.onBytes<<",\"peak_rss_kib\":"<<r.ru_maxrss
+        <<",\"offline_sent_bytes\":"<<t.offBytes<<",\"online_sent_bytes\":"<<t.onBytes<<",\"peak_rss_kib\":"<<peakRss
         <<",\"online_round_bound\":"<<p.rounds()<<",\"padded_ands\":"<<p.ands();
     if(o.audit)std::cout<<",\"offline_rounds\":"<<t.offRounds<<",\"online_rounds_measured\":"<<t.onRounds;
     if(p.quick)std::cout<<",\"refills\":"<<p.quick->stats().refills<<",\"comparisons\":"<<p.quick->stats().comparisons;
-#ifdef SECUREJOIN_PAPER_QPC
-    phase_probe::report(std::cout);
+#ifdef __linux__
+    if (observePhases) phase_probe::report(std::cout);
 #endif
     std::cout<<"}"<<std::endl;
 }
@@ -231,6 +244,7 @@ template<class S>void local(const Options& o,S sockets,S corSockets) {
     auto end=Clock::now();t.setup=ms(circuitStart,off);t.generatorInit=ms(start,circuitStart);t.offline=t.generatorInit+ms(off,on);t.online=ms(on,end);t.offBytes=prepared-before;t.onBytes=sent()-prepared;
     verify(out[0],out[1],d);report(o,p[0],t);
 }
+#ifdef COPROTO_ENABLE_BOOST
 macoro::task<coproto::Socket> connect(const Options& o,boost::asio::io_context& io,u64 offset) {
     auto colon=o.address.rfind(':');if(colon==std::string::npos)throw std::invalid_argument("Expected host:port");
     auto port=integer(o.address.substr(colon+1))+offset;if(port>65535)throw std::invalid_argument("Port overflow");
@@ -246,9 +260,8 @@ macoro::task<> network(const Options& o,boost::asio::io_context& io,const char*&
     phase="connect";auto control=co_await connect(o,io,0);
     auto s=co_await connect(o,io,1);auto cor=co_await connect(o,io,2);
     std::vector<u64> cfg={o.m,o.n,o.bits,o.block,o.base,o.depth,o.batch,o.concurrency,o.seed,o.terminal,o.pivots,o.reserve,static_cast<u64>(o.noise)};
-#ifdef SECUREJOIN_PAPER_POOL
     cfg.push_back(o.poolThreads);
-#endif
+    cfg.push_back(o.observe);
     for(auto v:o.children)cfg.push_back(v);
     cfg.push_back(~u64(0));
     for(auto v:o.cubes)cfg.push_back(v);
@@ -257,8 +270,8 @@ macoro::task<> network(const Options& o,boost::asio::io_context& io,const char*&
     co_await finish(control,control.send(coproto::copy(length)),control.recv(otherLength));if(length!=otherLength)throw std::runtime_error("Configuration length mismatch");
     co_await finish(control,control.send(coproto::copy(cfg)),control.recv(peer));if(cfg!=peer)throw std::runtime_error("Configuration mismatch");
     auto d=data(o);BinMatrix x(o.m,o.bits),y(o.n,o.bits);if(o.party==0)x=d.x;else y=d.y;
-#ifdef SECUREJOIN_PAPER_QPC
-    phase_probe::bind(s,cor,o.party);
+#ifdef __linux__
+    if (observePhases) phase_probe::bind(s,cor,o.party);
 #endif
     PRNG rng(oc::sysRandomSeed());CorGenerator c;Protocol p;AdditivePerm out,other;Measurement t;
     auto sent=[&]{return s.bytesSent()+cor.bytesSent();};
@@ -290,26 +303,38 @@ macoro::task<> network(const Options& o,boost::asio::io_context& io,const char*&
     phase="verification";barrier=2;co_await finish(control,control.send(coproto::copy(barrier)),control.recv(peerBarrier));if(peerBarrier!=barrier)throw std::runtime_error("Barrier mismatch");
     other.mShare.resize(out.size());co_await finish(control,control.send(coproto::copy(out.mShare)),control.recv(other.mShare));verify(out,other,d);report(o,p,t);phase="complete";
 }
-int main(int argc,char** argv) {
-    try {
-        auto o=parse(argc,argv);
-        if(o.party<0) {if(o.audit)local(o,std::array<coproto::BufferingSocket,2>{},std::array<coproto::BufferingSocket,2>{});else local(o,coproto::LocalAsyncSocket::makePair(),coproto::LocalAsyncSocket::makePair());}
-        else {
-            // Keep Asio alive while pooled work can post new I/O callbacks.
-            boost::asio::io_context io;
-            auto ioWork=boost::asio::make_work_guard(io);
-            macoro::thread_pool pool;
-            auto poolWork=pool.make_work();
-            const char* phase="startup";
-            auto run=[&]() -> macoro::task<> {
-                try { co_await network(o,io,phase,pool); }
-                catch(...) { ioWork.reset(); throw; }
-                ioWork.reset();
-            };
-            auto running=macoro::make_blocking(run());
-            io.run();
-            running.get();
-        }
-        return 0;
-    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+#endif
+}
+void secJoin::Merge_benchmark(const oc::CLP& cmd) {
+    auto o=parse(cmd);
+    if (o.help) {
+        std::cout << "secJoinfrontend -bench -merge --method logstar|median|cube|sqrt|batcher|quick\n"
+            << "  --m N --n N [--bits 32] [--block 4] [--noise stationary|regular]\n"
+            << "  [--party 0|1 --address 127.0.0.1:12123 --pool-threads 2]\n"
+            << "  [--audit-rounds] [--observe-phases] [--shuffle-schedule streaming|pipelined]\n";
+        return;
+    }
+    observePhases=o.observe;
+    if(o.party<0) {if(o.audit)local(o,std::array<coproto::BufferingSocket,2>{},std::array<coproto::BufferingSocket,2>{});else local(o,coproto::LocalAsyncSocket::makePair(),coproto::LocalAsyncSocket::makePair());}
+    else {
+#ifdef COPROTO_ENABLE_BOOST
+        // Keep Asio alive while pooled work can post new I/O callbacks.
+        boost::asio::io_context io;
+        auto ioWork=boost::asio::make_work_guard(io);
+        macoro::thread_pool pool;
+        auto poolWork=pool.make_work();
+        const char* phase="startup";
+        auto run=[&]() -> macoro::task<> {
+            try { co_await network(o,io,phase,pool); }
+            catch(...) { ioWork.reset(); throw; }
+            ioWork.reset();
+        };
+        auto running=macoro::make_blocking(run());
+        io.run();
+        running.get();
+#else
+        throw std::runtime_error("TCP support requires Boost");
+#endif
+    }
+    return;
 }

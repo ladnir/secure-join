@@ -179,13 +179,13 @@ Follow the [Linux build instructions](../README.md#build-on-linux) with Boost
 enabled. From the repository root, run the following checks and example.
 
 ```bash
-ctest --test-dir out/build/linux -R pi_logstar_real_crypto --output-on-failure
+out/build/linux/frontend/secJoinfrontend -u PiLogStar_Test
 out/build/linux/frontend/secJoinfrontend -u BatchPrefix_Test
 out/build/linux/frontend/secJoinfrontend -u StableSecretExtract_Test
 out/build/linux/frontend/secJoinfrontend -u plaintext_perm_test ComposedPerm_apply_test ComposedPerm_compose_test AltModPerm_setup_test AltModComposedPerm_setup_test
 python3 tests/logstar_reference.py
 python3 tests/packed_logstar_reference.py
-out/build/linux/frontend/logstar --n 4096 --bits 32 --base 4 --block 4 --batch-size 1048576
+out/build/linux/frontend/secJoinfrontend -bench -logstar --n 4096 --bits 32 --base 4 --block 4 --batch-size 1048576
 ```
 
 Use `--base` equal to or larger than the padded list size for a pure Batcher

@@ -1,3 +1,4 @@
+#include "StableSecretExtract_Tests.h"
 #include "secure-join/Sort/StableSecretExtract.h"
 #include "secure-join/Util/Util.h"
 #include "coproto/Socket/LocalAsyncSock.h"

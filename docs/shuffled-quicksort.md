@@ -136,16 +136,16 @@ Follow the [Linux build instructions](../README.md#build-on-linux) with
 Boost enabled for TCP. Run the following commands from the repository root.
 
 ```bash
-ctest --test-dir out/build/linux -R shuffled_quicksort_real_crypto --output-on-failure
+out/build/linux/frontend/secJoinfrontend -u QuickSort_Test
 python3 tests/shuffled_quicksort_reference.py
 python3 scripts/check_shuffled_quicksort.py
 
 # Arithmetic/circuit planning only, including for paper-sized inputs.
-out/build/linux/frontend/shuffledquicksort --n 2097152 --bits 128 --plan
+out/build/linux/frontend/secJoinfrontend -bench -shuffledquicksort --n 2097152 --bits 128 --plan
 
 # Small synthetic development execution, with stable output verification.
-out/build/linux/frontend/shuffledquicksort --n 257 --bits 128 --pattern duplicates
-out/build/linux/frontend/shuffledquicksort --n 257 --left 65 --pivots 3
+out/build/linux/frontend/secJoinfrontend -bench -shuffledquicksort --n 257 --bits 128 --pattern duplicates
+out/build/linux/frontend/secJoinfrontend -bench -shuffledquicksort --n 257 --left 65 --pivots 3
 ```
 
 Here `--n` means **total rows**. For two runs of 64 rows each, use

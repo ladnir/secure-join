@@ -146,8 +146,8 @@ namespace secJoin { namespace merge_detail {
         {
             BinMatrix constants(g.mN,2);
             if(!role)for(u64 i=0;i<g.mN;++i)constants(i,0)=2;
-            g.setInput(0,constants);
-            for(u64 i=0;i<inputs.size();++i)g.setInput(i+1,*inputs[i]);
+            g.setInput<u8>(0,constants.mData);
+            for(u64 i=0;i<inputs.size();++i)g.setInput<u8>(i+1,inputs[i]->mData);
             co_await g.run(sock);
             for(u64 i=0;i<outputs.size();++i)g.getOutput(i,*outputs[i]);
             g.clear();

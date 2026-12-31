@@ -10,7 +10,7 @@ from benchmark_logstar import trial, PROFILES
 from benchmark_root_merge import ceil_root
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-EXE=ROOT/'out/build/linux/frontend/paper_benchmark'
+EXE=ROOT/'out/build/linux/frontend/secJoinfrontend'
 PUBLISHED_PARAMS=ROOT/'docs/benchmarks/parameters.json'
 DEFAULT_BATCH={'stationary':1<<15,'regular':1<<20}
 
@@ -40,7 +40,7 @@ def write_row(path,row):
 def timed_trial(exe, options, profile, timeout):
     wall_start = time.time_ns()
     monotonic_start = time.monotonic_ns()
-    rows = trial(exe, options, profile, timeout)
+    rows = trial(exe, options, profile, timeout, mode="merge")
     monotonic_elapsed = (time.monotonic_ns() - monotonic_start) / 1e9
     wall_elapsed = (time.time_ns() - wall_start) / 1e9
     for row in rows:
@@ -50,8 +50,7 @@ def timed_trial(exe, options, profile, timeout):
 def record_trial(exe,config,profile,repeat,sha,timeout,audit=False):
     opts=[*config['options'],'--seed',str(1000+repeat)]
     workers = 0 if profile == 'local' else config.get('network_pool_threads', 0)
-    if 'network_pool_threads' in config:
-        opts += ['--pool-threads', str(workers)]
+    opts += ['--pool-threads', str(workers)]
     if audit:opts+=['--audit-rounds']
     rows, elapsed = timed_trial(exe, opts, profile, timeout)
     for row in rows:
@@ -75,10 +74,10 @@ def record_trial(exe,config,profile,repeat,sha,timeout,audit=False):
     tid=uuid.uuid4().hex
     for row in rows:
         row.update(shape=config['shape'],profile=profile,repeat=repeat,trial_id=tid,
-                   executable_sha256=sha,command=[str(exe),*opts],utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+                   executable_sha256=sha,command=[str(exe), "-bench", "-merge", *opts],utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
     return rows, elapsed
 
-def validate(out,exe,noise_mode,batch_size,timeout,shuffle_schedule='streaming',network_pool_threads=None):
+def validate(out,exe,noise_mode,batch_size,timeout,shuffle_schedule='streaming',network_pool_threads=0):
     sha=hashlib.sha256(exe.read_bytes()).hexdigest()
     for method in ['logstar','median','cube','sqrt','batcher','quick']:
         m,n=(256,256) if method in ['logstar','median','quick'] else (7,65)
@@ -113,8 +112,8 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--validate',action='store_true');ap.add_argument('--parameters',type=pathlib.Path,default=PUBLISHED_PARAMS)
     ap.add_argument('--exe',type=pathlib.Path,default=EXE)
-    ap.add_argument('--network-pool-threads', type=int, choices=(0, 2),
-                    help='Select pooled executable with raw-clock timing and this many network workers')
+    ap.add_argument('--network-pool-threads', type=int, choices=(0, 2), default=0,
+                    help='Select this many network workers in the main executable (default: 0)')
     ap.add_argument('--noise',choices=DEFAULT_BATCH,default='stationary')
     ap.add_argument('--shuffle-schedule', choices=('streaming', 'pipelined'), default='streaming',
                     help='Select the communication schedule for the shuffle wPRF corrections')

@@ -8,7 +8,7 @@ import subprocess
 
 
 def run(exe, *args):
-    result = subprocess.run([str(exe), *map(str, args)], capture_output=True,
+    result = subprocess.run([str(exe), "-bench", "-shuffledquicksort", *map(str, args)], capture_output=True,
                             text=True, timeout=120, check=True)
     return json.loads(result.stdout)
 
@@ -17,7 +17,7 @@ def tcp(exe, args, mismatch=False):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{probe.getsockname()[1]}"
-    common = [str(exe), *map(str, args), "--address", address]
+    common = [str(exe), "-bench", "-shuffledquicksort", *map(str, args), "--address", address]
     # asioConnect's client retries while the server finishes starting.
     p0 = subprocess.Popen(common + ["--party", "0"], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True)
@@ -52,7 +52,7 @@ def tcp(exe, args, mismatch=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=Path, default=Path("out/build/linux/frontend/shuffledquicksort"))
+    parser.add_argument("--exe", type=Path, default=Path("out/build/linux/frontend/secJoinfrontend"))
     opts = parser.parse_args()
     exe = opts.exe.resolve()
     # LARGE plans are arithmetic only and do not allocate correlation batches.

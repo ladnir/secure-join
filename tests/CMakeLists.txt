@@ -54,6 +54,10 @@ set(SRCS
 	AggTree_Tests.cpp
 	BatchPrefix_Tests.cpp
     StableSecretExtract_Tests.cpp
+    PiLogStar_Test.cpp
+    RootMerge_Test.cpp
+    PiMedian_Test.cpp
+    QuickSort_Test.cpp
 	AltModPerm_Test.cpp
 	CSVParser_Test.cpp
 	OmJoin_Test.cpp

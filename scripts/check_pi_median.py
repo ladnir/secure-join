@@ -38,7 +38,7 @@ def tcp(exe, config, mismatch=False):
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
-    command = [str(exe), *config, '--address', f'127.0.0.1:{port}']
+    command = [str(exe), "-bench", "-pimedian", *config, '--address', f'127.0.0.1:{port}']
     # Asio retries the client connection while the server starts.
     processes = []
     try:
@@ -69,13 +69,13 @@ def tcp(exe, config, mismatch=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=Path('out/build/linux/frontend/pimedian'))
+    parser.add_argument('--exe', type=Path, default=Path('out/build/linux/frontend/secJoinfrontend'))
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     # Public schedule checks for every requested paper size: no online work.
     for exponent in range(10, 21):
-        odd_even = run([str(exe), '--n', str(1 << exponent), '--plan'])
-        bitonic = run([str(exe), '--n', str(1 << exponent), '--leaf', 'bitonic', '--plan'])
+        odd_even = run([str(exe), "-bench", "-pimedian", '--n', str(1 << exponent), '--plan'])
+        bitonic = run([str(exe), "-bench", "-pimedian", '--n', str(1 << exponent), '--leaf', 'bitonic', '--plan'])
         validate(odd_even)
         validate(bitonic)
         assert odd_even['online_round_bound'] == bitonic['online_round_bound']
@@ -90,9 +90,9 @@ def main():
     # irregular padding and exactly the same configurations over local and TCP.
     for leaf in ('allpairs', 'batcher', 'bitonic'):
         config = ['--n', '65', '--base-case', '8', '--leaf', leaf, '--pattern', 'duplicates', '--batch-size', '16384']
-        plan = run([str(exe), *config, '--plan'])
+        plan = run([str(exe), "-bench", "-pimedian", *config, '--plan'])
         validate(plan)
-        trial = run([str(exe), *config])
+        trial = run([str(exe), "-bench", "-pimedian", *config])
         assert trial['verified'] and trial['type'] == 'development_run'
         assert 0 <= trial['online_total_sent_bytes']-plan['online_payload_bytes'] < 16384
         assert sum(s['sent_bytes'] for s in trial['stages']) == trial['online_p0_sent_bytes']

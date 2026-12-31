@@ -84,9 +84,10 @@ def records(stdout):
     return result
 
 
-def trial(exe, options, profile, timeout):
+def trial(exe, options, profile, timeout, mode="logstar"):
+    invocation = [str(exe), "-bench", "-" + mode, *options]
     if profile == "local":
-        p = subprocess.Popen([str(exe), *options], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + timeout
         peak_swap = peak_rss = samples = 0
         try:
@@ -120,7 +121,7 @@ def trial(exe, options, profile, timeout):
         processes = []
         try:
             for role in range(2):
-                command = ["ip", "netns", "exec", names[role], str(exe), *options,
+                command = ["ip", "netns", "exec", names[role], *invocation,
                            "--party", str(role), "--address", "10.203.0.1:12123"]
                 processes.append(subprocess.Popen(command, stdout=subprocess.PIPE,
                                                   stderr=subprocess.PIPE, text=True))
@@ -178,7 +179,7 @@ def numbers(s):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=pathlib.Path, default=pathlib.Path("out/build/linux/frontend/logstar"))
+    parser.add_argument("--exe", type=pathlib.Path, default=pathlib.Path("out/build/linux/frontend/secJoinfrontend"))
     parser.add_argument("--sizes", type=numbers, default=[1024, 4096])
     parser.add_argument("--bits", type=numbers, default=[32])
     parser.add_argument("--bases", type=numbers, default=[8, 16])

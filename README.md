@@ -14,12 +14,12 @@ by Suvradip Chakraborty, Stanislav Peceny, Srinivasan Raghuraman, and Peter Rind
 (IACR ePrint 2024/159). The benchmarks also include Batcher merge and shuffled
 quicksort as baselines.
 
-| Protocol | When to use it | Executable |
+| Protocol | When to use it | `secJoinfrontend` arguments |
 | --- | --- | --- |
-| [Logstar](docs/pi-logstar.md) | Equal lengths, optimized for online communication | `logstar` |
-| [Median](docs/pi-median.md) | Equal lengths, optimized for online rounds | `pimedian` |
-| [SquareRootMerge](docs/root-merge.md) | List lengths near $\sqrt{n}$ and $n$ | `rootmerge --method sqrt` |
-| [CubeRootMerge](docs/root-merge.md) | List lengths near $\sqrt[3]{n}$ and $n$ | `rootmerge --method cube` |
+| [Logstar](docs/pi-logstar.md) | Equal lengths, optimized for online communication | `-bench -logstar` |
+| [Median](docs/pi-median.md) | Equal lengths, optimized for online rounds | `-bench -pimedian` |
+| [SquareRootMerge](docs/root-merge.md) | List lengths near $\sqrt{n}$ and $n$ | `-bench -rootmerge --method sqrt` |
+| [CubeRootMerge](docs/root-merge.md) | List lengths near $\sqrt[3]{n}$ and $n$ | `-bench -rootmerge --method cube` |
 
 ## Build on Linux
 
@@ -49,12 +49,13 @@ cmake -S . -B out/build/linux -DCMAKE_BUILD_TYPE=Release \
   -DSECUREJOIN_ENABLE_BOOST=ON -DENABLE_VAES=ON \
   -DCMAKE_INSTALL_PREFIX="$PWD/out/install/linux"
 cmake --build out/build/linux --parallel 4 --target \
-  logstar rootmerge pimedian shuffledquicksort secJoinfrontend paper_benchmark_pool
+  secJoinfrontend
 ```
 
 The static library is `out/build/linux/secure-join/libsecureJoin.a`.
-The executables are under `out/build/linux/frontend/`. The pooled benchmark
-requires Linux and Boost. Request its target explicitly as shown above.
+The single executable is `out/build/linux/frontend/secJoinfrontend`.
+All protocols are compiled into `secureJoin`; tests are in `secureJoin_Tests`.
+TCP benchmarks require Boost. Local runs and tests also build without Boost.
 The examples use the build tree and require no installation.
 
 ## Run a merge
@@ -63,12 +64,12 @@ Run both parties locally on two sorted lists of 64 unsigned 32-bit keys each.
 The duplicate keys exercise stable tie breaking.
 
 ```bash
-out/build/linux/frontend/logstar --n 64 --bits 32 --base 4 --block 4 \
+out/build/linux/frontend/secJoinfrontend -bench -logstar --n 64 --bits 32 --base 4 --block 4 \
   --pattern duplicates --batch-size 32768
 ```
 
 A successful run prints JSON with `"real_crypto":true` and `"verified":true`.
-The merge executables use public synthetic keys, including in TCP mode.
+The merge benchmark modes use public synthetic keys, including in TCP mode.
 They reconstruct the permutation after timing to check it against a stable
 plaintext merge. For private data, use the [library API](#use-the-library)
 and keep the output shares private.
@@ -81,18 +82,18 @@ Batcher, `--m` and `--n` specify the short and long lengths. For
 length and `--left` specifies how many rows belong to the first list.
 
 ```bash
-out/build/linux/frontend/pimedian --n 64 --bits 32 --batch-size 32768
-out/build/linux/frontend/rootmerge --method sqrt --m 8 --n 64 --bits 32 --batch-size 32768
-out/build/linux/frontend/rootmerge --method cube --m 4 --n 64 --bits 32 --batch-size 32768
-out/build/linux/frontend/rootmerge --method batcher --m 64 --n 64 --bits 32 --batch-size 32768
-out/build/linux/frontend/shuffledquicksort --n 128 --left 64 --bits 32 --batch-size 32768
+out/build/linux/frontend/secJoinfrontend -bench -pimedian --n 64 --bits 32 --batch-size 32768
+out/build/linux/frontend/secJoinfrontend -bench -rootmerge --method sqrt --m 8 --n 64 --bits 32 --batch-size 32768
+out/build/linux/frontend/secJoinfrontend -bench -rootmerge --method cube --m 4 --n 64 --bits 32 --batch-size 32768
+out/build/linux/frontend/secJoinfrontend -bench -rootmerge --method batcher --m 64 --n 64 --bits 32 --batch-size 32768
+out/build/linux/frontend/secJoinfrontend -bench -shuffledquicksort --n 128 --left 64 --bits 32 --batch-size 32768
 ```
 
 The planner reports circuit costs for 1,048,576 keys per list without
 generating correlations or executing a merge.
 
 ```bash
-out/build/linux/frontend/logstar --n 1048576 --bits 32 --base 4 --block 4 --plan
+out/build/linux/frontend/secJoinfrontend -bench -logstar --n 1048576 --bits 32 --base 4 --block 4 --plan
 ```
 
 ### Run the two parties over TCP
@@ -101,10 +102,10 @@ This example starts party 0 in the background and connects party 1 on
 localhost. Both use the same public parameters. Each prints its own result.
 
 ```bash
-out/build/linux/frontend/logstar --n 64 --base 4 --block 4 --batch-size 32768 \
+out/build/linux/frontend/secJoinfrontend -bench -logstar --n 64 --base 4 --block 4 --batch-size 32768 \
   --party 0 --address 127.0.0.1:12123 &
 server=$!
-out/build/linux/frontend/logstar --n 64 --base 4 --block 4 --batch-size 32768 \
+out/build/linux/frontend/secJoinfrontend -bench -logstar --n 64 --base 4 --block 4 --batch-size 32768 \
   --party 1 --address 127.0.0.1:12123
 wait "$server"
 ```
@@ -126,14 +127,21 @@ input row. The join benchmark uses deterministic test data and seeds.
 
 ## Check correctness
 
-Run the four merge and sorting test suites, then the one-to-many join test.
+All C++ tests use the existing `oc::TestCollection` harness in
+`secureJoin_Tests`. Run the full suite with `secJoinfrontend -u`, list tests
+with `-list`, or select tests by name:
 
 ```bash
-ctest --test-dir out/build/linux -R '_real_crypto$' --output-on-failure
+out/build/linux/frontend/secJoinfrontend -u PiLogStar_Test RootMerge_Test PiMedian_Test QuickSort_Test
+out/build/linux/frontend/secJoinfrontend -u MergeComparison_Test BatcherMerge_Test PiLogStar_Parameters_Test
 out/build/linux/frontend/secJoinfrontend -u OmJoin_join_Test
 ```
 
 ## Paper benchmarks
+
+The common six-protocol runner is `secJoinfrontend -bench -merge`.
+Use `--pool-threads 0` or `--pool-threads 2` to select the TCP worker count.
+Both modes use the same library; no protocol source is rebuilt for a benchmark.
 
 The [six-protocol evaluation](docs/benchmarks/logstar/README.md)
 includes the [dependency revisions](docs/benchmarks/logstar/production-build.json),
@@ -147,7 +155,7 @@ This local audit counts synchronous message waves. The network benchmarks
 use separate TCP endpoints with two workers each.
 
 ```bash
-out/build/linux/frontend/paper_benchmark_pool --method logstar --m 1024 --n 1024 \
+out/build/linux/frontend/secJoinfrontend -bench -merge --method logstar --m 1024 --n 1024 \
   --bits 32 --noise stationary --batch-size 1048576 --concurrency 2 \
   --shuffle-schedule pipelined --block 16 --pool-threads 0 --seed 1000 --audit-rounds
 ```

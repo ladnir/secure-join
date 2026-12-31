@@ -58,7 +58,7 @@ inline void acknowledge(const std::string& filename) {
         nanosleep(&pause, nullptr);
     }
 }
-inline Steady::time_point paper_time(const char* name) {
+inline Steady::time_point sampleTime(const char* name) {
     if (!state.counts) return Steady::now();
     auto& s = state.samples.at(state.size);
     auto initial = clockNs(CLOCK_MONOTONIC_RAW);
@@ -88,7 +88,7 @@ inline Steady::time_point paper_time(const char* name) {
     ++state.size;
     return s.steady;
 }
-inline void mark(const char* name) { (void)paper_time(name); }
+inline void mark(const char* name) { (void)sampleTime(name); }
 template<class Socket>
 void bind(Socket& protocol, Socket& correlation, unsigned party) {
     const char* directory = std::getenv("LOGSTAR_CLOCK_DIR");

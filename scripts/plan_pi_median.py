@@ -59,7 +59,7 @@ def select(plans, round_cost_bytes=0, max_rounds=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=Path('out/build/linux/frontend/pimedian'))
+    parser.add_argument('--exe', type=Path, default=Path('out/build/linux/frontend/secJoinfrontend'))
     parser.add_argument('--n', type=int, help='Plan one size; otherwise use the exponent range')
     parser.add_argument('--min-log', type=int, default=10)
     parser.add_argument('--max-log', type=int, default=20)
@@ -93,7 +93,7 @@ def main():
         for n in sizes:
             plans, rejected = [], []
             for config in candidates(n, args.bases, leaves):
-                command = [str(exe), *config, '--bits', str(args.bits), '--batch-size', str(args.batch_size),
+                command = [str(exe), "-bench", "-pimedian", *config, '--bits', str(args.bits), '--batch-size', str(args.batch_size),
                            '--concurrency', str(args.concurrency), '--max-expanded-rows', str(args.max_expanded_rows), '--plan']
                 run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=args.timeout)
                 if run.returncode:
